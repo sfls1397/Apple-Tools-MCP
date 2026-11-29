@@ -11,7 +11,7 @@ import http from "http";
 import fs from "fs";
 import path from "path";
 import { fork } from "node:child_process";
-import { validateEmailPath, stripHtmlTags, unfoldRfc822Headers, validateLimit, validateDaysBack, validateWeekOffset, toUnixMillis } from "./lib/validators.js";
+import { validateEmailPath, validateLimit, validateDaysBack, validateWeekOffset, toUnixMillis } from "./lib/validators.js";
 import { cycleEndFlags, indexUnavailableMessage, indexQueryGate, staleIndexNote } from "./lib/indexGate.js";
 import { isIndexerMode, isPermissionsMode, isHttpMode, isHttpTokenMode } from "./lib/processMode.js";
 import { runPermissionsCommand } from "./lib/permissions.js";
@@ -44,6 +44,7 @@ import { closeEventKitSession, ensureEventKitSession } from "./lib/eventKitSessi
 import { EVENTKIT_JXA_HELPERS } from "./lib/calendarWrite.js";
 import { mailFind, MAILBOX_KINDS, MAIL_FIND_MAX_LIMIT } from "./lib/mailFind.js";
 import { mailLinks } from "./lib/mailLinks.js";
+import { formatMailRead } from "./lib/mailRead.js";
 import { hideMeetingSecrets } from "./lib/urlQuery.js";
 
 const PACKAGE_VERSION = JSON.parse(
@@ -571,7 +572,7 @@ async function calendarFreeTime(date, options = {}) {
 
 const MAIL_DIR = path.join(process.env.HOME, "Library", "Mail");
 
-function readFullEmail(filePath) {
+function readFullEmail(filePath, { offset, maxChars } = {}) {
   try {
     let validatedPath;
     try {
@@ -586,30 +587,7 @@ function readFullEmail(filePath) {
         "Run mail_search again, or find the message with mail_find by subject or sender.";
     }
 
-    const content = unfoldRfc822Headers(fs.readFileSync(validatedPath, 'utf-8'));
-
-    const fromMatch = content.match(/^From:\s*(.+)$/m);
-    const toMatch = content.match(/^To:\s*(.+)$/m);
-    const subjectMatch = content.match(/^Subject:\s*(.+)$/m);
-    const dateMatch = content.match(/^Date:\s*(.+)$/m);
-
-    const headerEnd = content.search(/\r?\n\r?\n/);
-    let body = headerEnd > 0 ? content.substring(headerEnd + 2) : content;
-
-    if (body.includes('<html') || body.includes('<HTML')) {
-      body = stripHtmlTags(body);
-      body = body.replace(/&nbsp;/g, ' ');
-      body = body.replace(/&amp;/g, '&');
-      body = body.replace(/&lt;/g, '<');
-      body = body.replace(/&gt;/g, '>');
-    }
-
-    return `From: ${fromMatch?.[1]?.trim() || 'Unknown'}
-To: ${toMatch?.[1]?.trim() || 'Unknown'}
-Subject: ${subjectMatch?.[1]?.trim() || 'No subject'}
-Date: ${dateMatch?.[1]?.trim() || 'Unknown'}
-
-${body.substring(0, 10000)}`;
+    return formatMailRead(fs.readFileSync(validatedPath), { offset, maxChars, partialFile: /\.partial\.emlx$/i.test(validatedPath) });
   } catch (error) {
     return `Error reading email: ${error.message}`;
   }
@@ -1085,11 +1063,13 @@ function createServer() {
       },
       {
         name: "mail_read",
-        description: "Read full email content. Use the file_path from mail_search or mail_recent results.",
+        description: "Read an email's decoded text (multipart, quoted-printable and base64 decoded; HTML stripped). Use the file_path from mail_search or mail_recent results. A long message is returned in pages of 20,000 characters by default; the reply says Complete message, or INCOMPLETE with the offset to pass next. Never treat an INCOMPLETE reply as the whole email.",
         inputSchema: {
           type: "object",
           properties: {
             file_path: { type: "string", description: "File path from mail_search results" },
+            offset: { type: "integer", minimum: 0, description: "Character to start at (default 0); use the offset an INCOMPLETE reply names" },
+            max_chars: { type: "integer", minimum: 1, maximum: 100000, description: "Page size in characters (default 20000, at most 100000)" },
           },
           required: ["file_path"],
         },
@@ -1410,7 +1390,7 @@ function createServer() {
           break;
 
         case "mail_read":
-          result = readFullEmail(args.file_path);
+          result = readFullEmail(args.file_path, { offset: args.offset, maxChars: args.max_chars });
           break;
 
         case "mail_find":
