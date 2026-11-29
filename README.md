@@ -279,7 +279,7 @@ Your client can also call `audit_index`.
 | `mail_search` | Semantic search, with filters for sender, recipient, attachments, and mailbox. |
 | `mail_recent` | Most recent emails. Can limit to unread. |
 | `mail_date` | Emails from a date such as "today", "yesterday", or "Nov 13". |
-| `mail_read` | Full email content by file path. |
+| `mail_read` | Decoded email text by file path (multipart, quoted-printable and base64 decoded, HTML stripped), in pages of 20,000 characters (`offset`, `max_chars`). The reply says `Complete message` or `INCOMPLETE` with the offset to pass next, so a cut is never mistaken for the whole email. |
 | `mail_senders` | Most frequent senders. |
 | `mail_thread` | Every email in a conversation. |
 | `mail_find` | Exact lookup in Mail's own database by subject prefix or text, sender, sender name, recipient, mailbox, and date. Returns every copy with its Message-ID. Does not wait on the index. |
