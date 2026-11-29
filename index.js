@@ -587,7 +587,7 @@ function readFullEmail(filePath, { offset, maxChars } = {}) {
         "Run mail_search again, or find the message with mail_find by subject or sender.";
     }
 
-    return formatMailRead(fs.readFileSync(validatedPath), { offset, maxChars });
+    return formatMailRead(fs.readFileSync(validatedPath), { offset, maxChars, partialFile: /\.partial\.emlx$/i.test(validatedPath) });
   } catch (error) {
     return `Error reading email: ${error.message}`;
   }

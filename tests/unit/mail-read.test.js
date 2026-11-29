@@ -97,4 +97,20 @@ describe('mail_read pages through the decoded text', () => {
     expect(reply).toContain(`Characters ${text.length}-${text.length} of ${text.length}`)
     expect(bodyOf(reply)).toBe('')
   })
+
+  it('a partial copy and a file shorter than its declared size are flagged, never plainly complete', () => {
+    const { buf } = longMultipart()
+    expect(formatMailRead(buf, { maxChars: 100000, partialFile: true })).toContain('Mail holds only a partial copy')
+    const shorter = buf.subarray(0, Math.floor(buf.length / 2))
+    expect(formatMailRead(shorter)).toContain("WARNING: Mail's saved file is shorter")
+    expect(formatMailRead(buf, { maxChars: 100000 })).not.toContain('WARNING')
+  })
+
+  it('an offset or page size that is not a whole number is refused, not read as page one', () => {
+    const { buf } = longMultipart()
+    expect(() => formatMailRead(buf, { offset: '20000' })).toThrow('offset must be a whole number')
+    expect(() => formatMailRead(buf, { offset: 1.5 })).toThrow('offset must be a whole number')
+    expect(() => formatMailRead(buf, { offset: -5 })).toThrow('offset must be a whole number')
+    expect(() => formatMailRead(buf, { maxChars: '10' })).toThrow('max_chars must be a whole number')
+  })
 })
