@@ -1063,7 +1063,7 @@ function createServer() {
       },
       {
         name: "mail_read",
-        description: "Read an email's decoded text (multipart, quoted-printable and base64 decoded; HTML stripped). Use the file_path from mail_search or mail_recent results. A long message is returned in pages of 20,000 characters by default; the reply says Complete message, or INCOMPLETE with the offset to pass next. Never treat an INCOMPLETE reply as the whole email.",
+        description: "Read an email's decoded text (multipart, quoted-printable and base64 decoded; HTML stripped). Use the file_path from mail_search or mail_recent results. A long message is returned in pages of 20,000 characters by default; the reply says Complete message when the whole email fits one page, INCOMPLETE with the offset to pass next, and This is the end of the message on the last page of a paged read. Never treat an INCOMPLETE reply as the whole email.",
         inputSchema: {
           type: "object",
           properties: {
