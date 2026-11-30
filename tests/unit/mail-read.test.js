@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { formatMailRead, pageBounds, MAIL_READ_PAGE_CHARS } from '../../lib/mailRead.js'
+import { formatMailRead, pageBounds, walkMailPages, MAIL_READ_PAGE_CHARS } from '../../lib/mailRead.js'
 
 function emlx(rfc822) {
   const body = Buffer.from(rfc822, 'utf8')
@@ -112,5 +112,29 @@ describe('mail_read pages through the decoded text', () => {
     expect(() => formatMailRead(buf, { offset: 1.5 })).toThrow('offset must be a whole number')
     expect(() => formatMailRead(buf, { offset: -5 })).toThrow('offset must be a whole number')
     expect(() => formatMailRead(buf, { maxChars: '10' })).toThrow('max_chars must be a whole number')
+  })
+})
+
+describe('walkMailPages', () => {
+  it('ends a one page message on Complete message', () => {
+    const buf = emlx('From: A <a@example.org>\r\nSubject: Hi\r\nContent-Type: text/plain\r\n\r\nSee you at noon.\r\n')
+    expect(walkMailPages(buf)).toEqual({ ok: true, pages: 1, ending: 'complete', total: 'See you at noon.\n'.length })
+  })
+
+  it('ends a paged message on This is the end of the message', () => {
+    const { text, buf } = longMultipart()
+    const walked = walkMailPages(buf, { maxChars: 5000 })
+    expect(walked).toEqual({ ok: true, pages: Math.ceil(text.length / 5000), ending: 'end', total: text.length })
+    expect(JSON.stringify(walked)).not.toContain(ENDING)
+  })
+
+  it('fails at the page limit instead of looping', () => {
+    const { buf } = longMultipart()
+    expect(walkMailPages(buf, { maxChars: 5000, maxPages: 2 })).toEqual({ ok: false, pages: 2, reason: 'page limit reached' })
+  })
+
+  it('rejects a whole number page size of zero or less as before', () => {
+    const { buf } = longMultipart()
+    expect(() => walkMailPages(buf, { maxChars: -1 })).toThrow('max_chars must be a whole number')
   })
 })
