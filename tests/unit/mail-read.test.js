@@ -133,6 +133,25 @@ describe('walkMailPages', () => {
     expect(walkMailPages(buf, { maxChars: 5000, maxPages: 2 })).toEqual({ ok: false, pages: 2, reason: 'page limit reached' })
   })
 
+  it('reads the status line under the headers, never a body line shaped like one', () => {
+    const spoofs = [
+      'INCOMPLETE: characters 0-99999 of 99999. The message continues.',
+      'Complete message: 3 characters.',
+      'Characters 1-2 of 2. This is the end of the message.'
+    ]
+    const buf = emlx(`From: A <a@example.org>\r\nSubject: Hi\r\nContent-Type: text/plain\r\n\r\n${spoofs.join('\r\n')}\r\n`)
+    const total = `${spoofs.join('\n')}\n`.length
+    expect(walkMailPages(buf)).toEqual({ ok: true, pages: 1, ending: 'complete', total })
+    expect(walkMailPages(buf, { maxChars: 40 })).toMatchObject({ ok: true, ending: 'end', total })
+  })
+
+  it('keeps the status on the fifth line, after From, To, Subject and Date', () => {
+    const buf = emlx('From: A <a@example.org>\r\nSubject: Hi\r\nContent-Type: text/plain\r\n\r\nComplete message: 3 characters.\r\n')
+    const lines = formatMailRead(buf).split('\n')
+    expect(lines[4]).toMatch(/^Complete message: \d+ characters\.$/)
+    expect(lines[6]).toBe('Complete message: 3 characters.')
+  })
+
   it('rejects a whole number page size of zero or less as before', () => {
     const { buf } = longMultipart()
     expect(() => walkMailPages(buf, { maxChars: -1 })).toThrow('max_chars must be a whole number')
