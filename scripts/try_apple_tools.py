@@ -1,4 +1,5 @@
 import argparse
+from collections import Counter
 import datetime
 import difflib
 import email.message
@@ -222,7 +223,7 @@ def policy(scratch, readable, hidden, real):
              *(f'(deny file-write* (literal {quoted(path)}))' for path in written),
              '(deny network*)', '(deny appleevent-send)', '(deny signal)', '(allow signal (target same-sandbox))',
              '(deny process-info*)', '(allow process-info* (target same-sandbox))', '(deny sysctl-read (sysctl-name-prefix "kern.procargs"))',
-             '(deny user-preference-write)', '(deny mach-lookup)', f'(allow mach-lookup {" ".join(f"(global-name {quoted(name)})" for name in SERVICES)})',
+             '(deny system-sched)', '(deny user-preference-write)', '(deny mach-lookup)', f'(allow mach-lookup {" ".join(f"(global-name {quoted(name)})" for name in SERVICES)})',
              f'(deny file-read-data (subpath {quoted(real)}))', *(f'(allow file-read-data (subpath {quoted(path)}))' for path in readable),
              *(f'(deny file-read-data (subpath {quoted(path)}))' for path in hidden),
              f'(deny file-read-data (prefix {quoted(CALENDAR_COPY)}))', f'(allow file-read-data file-write* {own_copy})',
@@ -616,10 +617,20 @@ def step_text(number, result, full=False):
     return '\n'.join(lines)
 
 
-def steady(text, scratch, tree):
+def distance(value, start):
+    try:
+        seconds = int(value) / 1000 if value.isdigit() else datetime.datetime.fromisoformat(value.replace('Z', '+00:00')).timestamp()
+    except ValueError:
+        return value
+    minutes = int((seconds - start + 120) // 300) * 5
+    return value if minutes < -1440 else f'<time {minutes:+d} min>' if minutes else '<time now>'
+
+
+def steady(text, scratch, tree, start):
     for path, name in ((scratch, '<scratch>'), (tree, '<checkout>')):
         text = text.replace(str(path), name)
-    for pattern, name in ((r'\b\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.(?!000)\d{3}Z', '<time now>'), (r'\b1[789]\d{11}\b', '<time now>'), (r'(\bpid"?:? )\d+', r'\1<pid>'),
+    for pattern, name in ((r'\b\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.(?!000)\d{3}Z', lambda found: distance(found[0], start)),
+                          (r'\b1[789]\d{11}\b', lambda found: distance(found[0], start)), (r'(\bpid"?:? )\d+', r'\1<pid>'),
                           (r'("(?:previous|integrity)_hash": ?")[0-9a-f]+', r'\1<hash>'),
                           (r'\btry-[0-9a-f]{12}\b', '<run>'), (r'\bxcrun_db-\w+', 'xcrun_db-<name>')):
         text = re.sub(pattern, name, text)
@@ -657,6 +668,10 @@ def live_changes(before, denied, mark):
     return ours, others
 
 
+def counted(calls):
+    return [call + (f' ({count} times)' if count > 1 else '') for call, count in sorted(Counter(calls).items())]
+
+
 def run_scenario(name, scenario, side, folder, mark, live, now):
     scratch = folder / uuid.uuid4().hex[:8]
     scratch.mkdir()
@@ -664,27 +679,28 @@ def run_scenario(name, scenario, side, folder, mark, live, now):
     bench.build()
     denied = bench.check_fence(live)
     bench.check_paths()
-    texts, whole, failure = [], [], None
+    texts, whole, failure, began = [], [], None, time.time()
     try:
         if any(step['run'][0] != 'sh' for step in scenario['steps']):
             trouble = bench.connect()
             failure = trouble and f'{name}: {trouble}'
         for number, step in enumerate(scenario['steps'], 1):
+            start = time.time()
             result = bench.step(step)
             texts.append(step_text(number, result))
-            whole.append(steady(step_text(number, result, full=True), scratch, side['tree']))
+            whole.append(steady(step_text(number, result, full=True), scratch, side['tree'], start))
             if result['problems'] and failure is None:
                 failure = f'{name} step {number} ({" ".join(result["words"][:2])}): {"; ".join(result["problems"])}'
     finally:
         ended = bench.leave()
-    refused = sorted(set(contents(scratch / 'log').get('refused', b'').decode(errors='replace').splitlines()))
-    return dict(name=name, failure=failure, denied=denied, texts=texts, refused=refused, ended=ended,
+    refused = contents(scratch / 'log').get('refused', b'').decode(errors='replace').splitlines()
+    return dict(name=name, failure=failure, denied=denied, texts=texts, refused=counted(refused), ended=ended,
                 log=bench.client.log if bench.client else [], steady=whole,
-                steady_refused=sorted({steady(call, scratch, side['tree']) for call in refused}))
+                steady_refused=counted(steady(call, scratch, side['tree'], began) for call in refused))
 
 
 def git(tree, *arguments):
-    result = subprocess.run(['git', '--no-optional-locks', '-c', 'core.fsmonitor=false', '-C', str(tree), *arguments], capture_output=True, timeout=120)
+    result = subprocess.run(['git', '--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-C', str(tree), *arguments], capture_output=True, timeout=120)
     if result.returncode:
         raise Refusal(f'git {arguments[0]} failed in {tree}: {result.stderr.decode(errors="replace").strip()[:200]}')
     return result.stdout

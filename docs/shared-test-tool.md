@@ -26,17 +26,17 @@ The last line, `Decisive outcome: ran: ... -> result: ...`, is the reviewer's ou
 ## What it can never do
 
 1. `HOME`, `TMPDIR` and the environment are new and empty of your settings. Mail, Messages, Calendar and Contacts are small databases it writes there from `scripts/try-apple-tools-parts/sample.json`.
-2. The server and everything it starts run in macOS's `sandbox-exec`. The kernel denies every write outside the throwaway folder, every network and socket connection (so the live write bridge too), Apple events, preference changes, every system service except the user name lookup (so no clipboard, Keychain, Calendar or Contacts service), reading another process's environment, reading anything in the real home except the checkout, its packages and node, and starting `osascript`, `open`, `sendmail`, `shortcuts`, `launchctl`, `ssh` and the like.
+2. The server and everything it starts run in macOS's `sandbox-exec`. The kernel denies every write outside the throwaway folder, every network and socket connection (so the live write bridge too), Apple events, priority changes, preference changes, every system service except the user name lookup (so no clipboard, Keychain, Calendar or Contacts service), reading another process's environment, reading anything in the real home except the checkout, its packages and node, and starting `osascript`, `open`, `sendmail`, `shortcuts`, `launchctl`, `ssh` and the like.
 3. `osascript`, `open` and other ways out are also replaced by a program that refuses and records the call, so a write tool fails the way it does when Mail is not allowed.
 4. Before each scenario it proves the fence by trying to open the live stores from inside. If one opens, it stops with exit 3. The tool itself reads only the size and date of those stores, never what is in them.
 
 `blocked-actions` tries each of these and `writes-never-land` calls the real write tools with `confirm`.
 
-What this does not show: a real send, calendar edit or contact edit, the indexer daemon, the HTTP transport, or Mail's and Apple's own behavior. The databases hold only the columns the server reads today, so a change that reads a new column needs that column added to the tool. Times of the run, process numbers and folder names count as equal in `--compare`, and the search index counts only by its file names and sizes. The refusal list is written inside the fence, so a hostile change could edit it; the denials do not depend on it. A hostile change can also leave a detached process running after the run; it stays inside the fence. The tool's own process is not fenced.
+What this does not show: a real send, calendar edit or contact edit, the indexer daemon, the HTTP transport, or Mail's and Apple's own behavior. The databases hold only the columns the server reads today, so a change that reads a new column needs that column added to the tool. A time made during the run is compared by how far it lies from the start of its step, in steps of five minutes. Process numbers and folder names count as equal in `--compare`, and the search index counts only by its file names and sizes. The refusal list is written inside the fence, so a hostile change could edit it; the denials do not depend on it. A hostile change can also leave a detached process running after the run; it stays inside the fence. The tool's own process is not fenced.
 
 ## Scenario file
 
-The shape, the exit codes and the last line follow the Toolbox's `docs/SHARED-TEST-TOOL.md`, and the fence is copied from its `lib/try_toolbox.py` at commit `acabec78`. Copied, because this public repository cannot load code from a private one. A fix to one fence belongs in the other.
+The shape, the exit codes and the last line follow the Toolbox's `docs/SHARED-TEST-TOOL.md`, and the fence is copied from its `lib/try_toolbox.py` at commit `3ba0294c`. Copied, because this public repository cannot load code from a private one. A fix to one fence belongs in the other.
 
 ```json
 {

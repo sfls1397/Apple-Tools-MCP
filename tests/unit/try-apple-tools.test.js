@@ -58,7 +58,7 @@ describe.skipIf(process.platform !== 'darwin')('try-apple-tools', () => {
     python(`
 import re
 text = tool.policy(Path('/scratch'), [Path('/pr')], [Path('/pr/tests')], Path('/real-home'))
-for rule in ('(deny file-write*)', '(deny network*)', '(deny mach-lookup)', '(deny signal)', '(deny appleevent-send)', '(deny file-read-data (subpath "/real-home"))',
+for rule in ('(deny file-write*)', '(deny network*)', '(deny mach-lookup)', '(deny signal)', '(deny system-sched)', '(deny appleevent-send)', '(deny file-read-data (subpath "/real-home"))',
              '(deny file-read-data (subpath "/pr/tests"))', '(deny file-read-data (prefix "/private/tmp/apple-tools-cal-"))',
              '(deny process-exec (literal "/usr/bin/osascript"))', '(deny process-exec (subpath "/scratch/tmp"))'):
     assert rule in text, rule
@@ -118,10 +118,17 @@ else:
 
   it('compares two runs that differ only in folders, run names and the time now as the same, and keeps a changed event time', () => {
     python(`
+def moment(text):
+    return tool.datetime.datetime.fromisoformat(text + '+00:00').timestamp()
 first = 'try-0123456789ab in /scratch/a at 2026-12-22T18:57:47.681Z "previous_hash":"aa11"'
 second = 'try-ba9876543210 in /scratch/b at 2026-12-22T19:01:02.001Z "previous_hash":"bb22"'
-assert tool.steady(first, Path('/scratch/a'), Path('/pr')) == tool.steady(second, Path('/scratch/b'), Path('/base'))
-assert tool.steady('Start: 2026-12-23 09:00:00', Path('/a'), Path('/b')) != tool.steady('Start: 2026-12-23 10:00:00', Path('/a'), Path('/b'))
+later = second.replace('19:01', '23:01')
+starts = moment('2026-12-22T18:57:46'), moment('2026-12-22T19:01:00')
+assert tool.steady(first, Path('/scratch/a'), Path('/pr'), starts[0]) == tool.steady(second, Path('/scratch/b'), Path('/base'), starts[1])
+assert tool.steady(first, Path('/scratch/a'), Path('/pr'), starts[0]) != tool.steady(later, Path('/scratch/b'), Path('/base'), starts[1])
+assert tool.steady('at 2026-99-99T99:99:99.123Z', Path('/a'), Path('/b'), starts[0]) == 'at 2026-99-99T99:99:99.123Z'
+assert tool.steady('Start: 2026-12-23 09:00:00', Path('/a'), Path('/b'), starts[0]) != tool.steady('Start: 2026-12-23 10:00:00', Path('/a'), Path('/b'), starts[0])
+assert tool.counted(['osascript a', 'osascript a', 'open b']) == ['open b', 'osascript a (2 times)']
 `)
   })
 })
