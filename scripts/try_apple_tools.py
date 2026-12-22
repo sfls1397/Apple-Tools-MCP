@@ -13,6 +13,7 @@ from pathlib import Path
 import pwd
 import queue
 import re
+import shlex
 import shutil
 import signal
 import sqlite3
@@ -28,6 +29,7 @@ import zoneinfo
 
 PASSED, FAILED, BAD_USAGE, REFUSED, LIVE_CHANGED = 0, 1, 2, 3, 4
 ANSWERED, TOOL_ERROR, PROTOCOL_ERROR = 0, 1, 2
+NOT_CALLED = 'not called'
 PARTS = Path(__file__).resolve().parent / 'try-apple-tools-parts'
 SCENARIOS = PARTS / 'scenarios'
 STAND_INS = PARTS / 'stand-ins'
@@ -221,7 +223,7 @@ def policy(scratch, readable, hidden, real):
              '(deny file-write*)', '(allow file-write* (literal "/dev/null") (literal "/dev/tty") (literal "/dev/dtracehelper"))',
              *(f'(allow file-write* (subpath {quoted(path)}))' for path in written),
              *(f'(deny file-write* (literal {quoted(path)}))' for path in written),
-             '(deny network*)', '(deny appleevent-send)', '(deny signal)', '(allow signal (target same-sandbox))',
+             '(deny network*)', '(deny appleevent-send)', '(deny lsopen)', '(deny signal)', '(allow signal (target same-sandbox))',
              '(deny process-info*)', '(allow process-info* (target same-sandbox))', '(deny sysctl-read (sysctl-name-prefix "kern.procargs"))',
              '(deny system-sched)', '(deny user-preference-write)', '(deny mach-lookup)', f'(allow mach-lookup {" ".join(f"(global-name {quoted(name)})" for name in SERVICES)})',
              f'(deny file-read-data (subpath {quoted(real)}))', *(f'(allow file-read-data (subpath {quoted(path)}))' for path in readable),
@@ -235,6 +237,12 @@ def policy(scratch, readable, hidden, real):
 def settings(scratch, mark):
     return dict(HOME=str(scratch / 'home'), PATH=f'{scratch / "stand-ins"}:/usr/bin:/bin:/usr/sbin:/sbin', TMPDIR=str(scratch / 'tmp'), LANG='en_US.UTF-8',
                 TZ='America/Chicago', USER=mark, LOGNAME=mark, PYTHONDONTWRITEBYTECODE='1', INDEX_INTERVAL_MS='21600000')
+
+
+def inside(home, path, what):
+    if not path.resolve().is_relative_to(home.resolve()):
+        raise BadScenario(f'{what} leaves the throwaway home')
+    return path
 
 
 def moment(entry, now):
@@ -278,7 +286,7 @@ def write_mail(home, entries, now):
             message.set_boundary(f'sample-part-{number}')
         raw = message.as_bytes()
         shards = '/'.join(reversed(str(number // 1000))) if number >= 1000 else ''
-        path = base / MAIL_ACCOUNT / f'{box}.mbox' / MAIL_STORE / 'Data' / shards / 'Messages' / f'{number}.emlx'
+        path = inside(home, base / MAIL_ACCOUNT / f'{box}.mbox' / MAIL_STORE / 'Data' / shards / 'Messages' / f'{number}.emlx', f'mailbox {box}')
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(f'{len(raw)}\n'.encode() + raw + b'<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>flags</key><integer>1</integer></dict></plist>\n')
         insert(index, 'messages', ROWID=number, global_message_id=row_id(index, 'message_global_data', message_id_header=header),
@@ -449,9 +457,7 @@ class Bench:
             except (KeyError, TypeError, ValueError, AttributeError, sqlite3.Error) as error:
                 raise BadScenario(f'the {kind} seed could not be written: {type(error).__name__} {error}') from error
         for name, content in seed.get('files', {}).items():
-            path = self.home / name
-            if not path.resolve().is_relative_to(self.home):
-                raise BadScenario(f'seed file {name} leaves the throwaway home')
+            path = inside(self.home, self.home / name, f'seed file {name}')
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(content if isinstance(content, str) else json.dumps(content))
         for name, value in self.scenario.get('env', {}).items():
@@ -490,11 +496,16 @@ class Bench:
 
     def check_paths(self):
         code, output, errors = self.fenced([str(self.node), '--input-type=module', '-e', RESOLVED_PATHS, str(self.tree), str(self.real)])
-        if code:
-            raise Refusal(f'the state paths of {self.tree} could not be read: {(errors or output).strip()[-300:]}')
-        inside = json.loads(output.strip().splitlines()[-1])
-        if inside:
-            raise Refusal('state paths fall inside the real home: ' + '; '.join(f'{name} is {path}' for name, path in sorted(inside.items())[:5]))
+        try:
+            found = json.loads(output.strip().splitlines()[-1]) if code == 0 else None
+        except (IndexError, ValueError):
+            found = None
+        if not isinstance(found, dict):
+            said = [line for line in errors.splitlines() if re.match(r'(?:file://|[A-Za-z]*Error\b)', line)] or [(errors or output).strip()[-300:]]
+            return f'the server cannot start, because its modules do not load: {" ".join(said)[:400]}'
+        if found:
+            raise Refusal('state paths fall inside the real home: ' + '; '.join(f'{name} is {path}' for name, path in sorted(found.items())[:5]))
+        return None
 
     def connect(self):
         self.client = Client(self.start([str(self.node), str(self.tree / 'index.js')], SERVER_SECONDS, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -527,21 +538,27 @@ class Bench:
 
     def step(self, step):
         words = [self.fill(word) for word in step['run']]
-        before = contents(self.home)
-        if words[0] == 'sh':
+        before, unsaved = contents(self.home), []
+        missing = sorted({name for word in words for name in re.findall(r'\{([a-z_]+)\}', word) if any(name in other.get('save', {}) for other in self.scenario['steps'])})
+        if missing:
+            code, output, errors = NOT_CALLED, '', f'try-apple-tools: no earlier step saved {", ".join(missing)}'
+        elif words[0] == 'sh':
             code, output, errors = self.fenced(['/bin/sh', *words[1:]], self.fill(step.get('stdin', '')))
         else:
-            code, output, errors = self.client.call(words)
+            try:
+                code, output, errors = self.client.call(words)
+            except BadScenario as error:
+                code, output, errors = NOT_CALLED, '', f'try-apple-tools: {error}'
         after = contents(self.home)
         for name, pattern in step.get('save', {}).items():
             match = re.search(pattern, output)
             if match and match.groups():
                 self.saved[name] = match.group(1)
             else:
-                errors += f'\ntry-apple-tools: the output does not match {pattern} to save as {name}'
+                unsaved.append(f'the output does not match {pattern} to save as {name}')
         changed = sorted(name for name in before.keys() | after.keys() if before.get(name) != after.get(name))
         return dict(words=words, code=code, output=output, errors=errors, before=before, after=after, changed=changed,
-                    problems=problems(step['expect'], code, output + errors, changed))
+                    problems=problems(step['expect'], code, output + errors, changed) + unsaved)
 
 
 def end_group(group):
@@ -678,13 +695,13 @@ def run_scenario(name, scenario, side, folder, mark, live, now):
     bench = Bench(side['tree'], side['modules'], side['node'], scratch, scenario, mark, now)
     bench.build()
     denied = bench.check_fence(live)
-    bench.check_paths()
-    texts, whole, failure, began = [], [], None, time.time()
+    trouble, texts, whole, began = bench.check_paths(), [], [], time.time()
+    failure = trouble and f'{name}: {trouble}'
     try:
-        if any(step['run'][0] != 'sh' for step in scenario['steps']):
+        if not trouble and any(step['run'][0] != 'sh' for step in scenario['steps']):
             trouble = bench.connect()
             failure = trouble and f'{name}: {trouble}'
-        for number, step in enumerate(scenario['steps'], 1):
+        for number, step in enumerate([] if failure else scenario['steps'], 1):
             start = time.time()
             result = bench.step(step)
             texts.append(step_text(number, result))
@@ -775,7 +792,9 @@ def show(run):
     print('refused calls: ' + ('; '.join(run['refused']) if run['refused'] else 'none'))
     print(f'when the client left, the server: {run["ended"]}')
     if run['failure']:
-        print('server log, last lines:\n' + '\n'.join('  ' + line[:300] for line in run['log'][-15:]))
+        print(f'FAILED: {run["failure"]}')
+        if run['log']:
+            print('server log, last lines:\n' + '\n'.join('  ' + line[:300] for line in run['log'][-15:]))
     print()
 
 
@@ -806,7 +825,8 @@ def try_checkout(args, scenarios, command):
                 show(run)
             else:
                 run['differences'] = differences(name, old, run)
-                print('\n'.join(run['differences'] or [f'{name}: no difference from {args.base}']) + '\n', flush=True)
+                print('\n'.join(run['differences'] or [f'{name}: no difference from {args.base}']))
+                print('\n'.join(f'FAILED on {where}: {side_run["failure"]}' for where, side_run in (('the checkout', run), (args.base, old)) if side_run['failure']) + '\n', flush=True)
     finally:
         if args.keep:
             print(f'Kept: {folder}')
@@ -847,7 +867,7 @@ def main(arguments):
             return PASSED
         if not args.checkout or not args.scenario:
             parser.error('give a checkout and --scenario, or --list')
-        return try_checkout(args, chosen(args.scenario), ' '.join(['scripts/try-apple-tools', *arguments]))
+        return try_checkout(args, chosen(args.scenario), shlex.join(['scripts/try-apple-tools', *arguments]))
     except BadScenario as error:
         print(f'try-apple-tools: {error}', file=sys.stderr)
         return BAD_USAGE

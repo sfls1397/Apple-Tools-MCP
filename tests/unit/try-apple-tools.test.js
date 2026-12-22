@@ -58,7 +58,7 @@ describe.skipIf(process.platform !== 'darwin')('try-apple-tools', () => {
     python(`
 import re
 text = tool.policy(Path('/scratch'), [Path('/pr')], [Path('/pr/tests')], Path('/real-home'))
-for rule in ('(deny file-write*)', '(deny network*)', '(deny mach-lookup)', '(deny signal)', '(deny system-sched)', '(deny appleevent-send)', '(deny file-read-data (subpath "/real-home"))',
+for rule in ('(deny file-write*)', '(deny network*)', '(deny mach-lookup)', '(deny signal)', '(deny system-sched)', '(deny appleevent-send)', '(deny lsopen)', '(deny file-read-data (subpath "/real-home"))',
              '(deny file-read-data (subpath "/pr/tests"))', '(deny file-read-data (prefix "/private/tmp/apple-tools-cal-"))',
              '(deny process-exec (literal "/usr/bin/osascript"))', '(deny process-exec (subpath "/scratch/tmp"))'):
     assert rule in text, rule
@@ -81,6 +81,40 @@ except tool.Refusal as error:
     assert 'inside the real home' in str(error)
 else:
     raise SystemExit('accepted')
+`, dir)
+  })
+
+  it('refuses a mailbox or a seed file that leaves the throwaway home, and writes nothing there', () => {
+    python(`
+import datetime
+home, away = Path(sys.argv[2]) / 'seeded', Path(sys.argv[2]) / 'away'
+home.mkdir()
+entry = {'id': 1, 'from': 'a@example.com', 'to': 'b@example.com', 'subject': 's', 'text': 't'}
+for box in (str(away), '../../../../../away'):
+    try:
+        tool.write_mail(home, [dict(entry, mailbox=box)], datetime.datetime.now(tool.ZONE))
+    except tool.BadScenario as error:
+        assert 'leaves the throwaway home' in str(error)
+    else:
+        raise SystemExit('accepted ' + box)
+    assert not list(Path(sys.argv[2]).glob('away*'))
+    (home / 'Library/Mail/V10/MailData/Envelope Index').unlink()
+tool.write_mail(home, [dict(entry, mailbox='Sent Messages')], datetime.datetime.now(tool.ZONE))
+`, dir)
+  })
+
+  it('fails the step and goes on when a changed answer no longer holds the value to save', () => {
+    python(`
+class Client:
+    def call(self, words):
+        return 0, 'an answer without an id', ''
+steps = [{'run': ['mail_find'], 'save': {'id': 'id: ([0-9]+)'}, 'expect': {'exit': 0}}, {'run': ['mail_links', 'id:={id}'], 'expect': {'exit': 0}}, {'run': ['mail_recent'], 'expect': {'exit': 0}}]
+bench = object.__new__(tool.Bench)
+bench.home, bench.saved, bench.scenario, bench.client = Path(sys.argv[2]), {}, {'steps': steps}, Client()
+first, second, third = [bench.step(step) for step in steps]
+assert 'to save as id' in first['problems'][0]
+assert second['code'] == 'not called' and second['problems']
+assert third['problems'] == []
 `, dir)
   })
 

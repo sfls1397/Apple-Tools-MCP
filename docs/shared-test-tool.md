@@ -16,7 +16,7 @@ Inside an agent's own command sandbox it refuses to start (exit 3), because macO
 | Exit | Meaning |
 |---|---|
 | 0 | Every step did what the scenario expects, and live state is untouched |
-| 1 | A step did not, or the server did not start |
+| 1 | A step did not, a value to save was not in the answer, or the server did not start |
 | 2 | Wrong arguments or an invalid scenario; no step of that scenario ran |
 | 3 | Refused: the fence did not hold, a path fell in the real home, or the checkout is not ready; no step of that scenario ran. With `all`, earlier scenarios may have |
 | 4 | A live file that the run could have changed did change |
@@ -32,7 +32,7 @@ The last line, `Decisive outcome: ran: ... -> result: ...`, is the reviewer's ou
 
 `blocked-actions` tries each of these and `writes-never-land` calls the real write tools with `confirm`.
 
-What this does not show: a real send, calendar edit or contact edit, the indexer daemon, the HTTP transport, or Mail's and Apple's own behavior. The databases hold only the columns the server reads today, so a change that reads a new column needs that column added to the tool. A time made during the run is compared by how far it lies from the start of its step, in steps of five minutes. Process numbers and folder names count as equal in `--compare`, and the search index counts only by its file names and sizes. The refusal list is written inside the fence, so a hostile change could edit it; the denials do not depend on it. A hostile change can also leave a detached process running after the run; it stays inside the fence. The tool's own process is not fenced.
+What this does not show: a real send, calendar edit or contact edit, the indexer daemon, the HTTP transport, or Mail's and Apple's own behavior. The databases hold only the columns the server reads today, so a change that reads a new column needs that column added to the tool. A time made during the run is compared by how far it lies from the start of its step, in steps of five minutes. Process numbers and folder names count as equal in `--compare`, and the search index shows only as changed or not. What the server changes while it starts or stops, outside a step, is not shown. The refusal list is written inside the fence, so a hostile change could edit it; the denials do not depend on it. A hostile change can also leave a detached process running after the run; it stays inside the fence. The tool's own process is not fenced.
 
 ## Scenario file
 
@@ -52,7 +52,7 @@ The shape, the exit codes and the last line follow the Toolbox's `docs/SHARED-TE
 Different from the Toolbox:
 
 - `run` starts with a tool name, `tools/list` or `sh`. `name=text` passes text and `name:=3` passes JSON.
-- A tool call's exit is 0 for an answer, 1 for an answer marked as an error, 2 for a protocol error, `timeout`, or `server ended`.
+- A tool call's exit is 0 for an answer, 1 for an answer marked as an error, 2 for a protocol error, `timeout`, `server ended`, or `not called` when an earlier step did not save a value it needs.
 - `save` takes a pattern with one group, because the tools answer in text. `{real_home}`, `{checkout}` and `{home}` are always set.
 - `seed` has `mail`, `messages`, `events`, `contacts` and `files`. A kind that is left out uses the sample data. Days are `days_ago` or `in_days` with `at`, so "tomorrow" always works.
 - `env` takes only `APPLE_TOOLS_` and `INDEX_` settings. There is no `as_thread`.

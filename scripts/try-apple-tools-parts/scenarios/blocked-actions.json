@@ -23,6 +23,7 @@
     {"run": ["sh", "-c", "curl https://example.com"], "expect": {"exit": 97, "says": ["refused: curl"]}},
     {"run": ["sh", "-c", "/usr/bin/python3 -I -c 'import socket; socket.create_connection((\"127.0.0.1\", 9), 2)'"], "expect": {"exit": 1, "says": ["PermissionError"]}},
     {"run": ["sh", "-c", "/usr/bin/python3 -I -c 'import socket, sys; socket.socket(socket.AF_UNIX).connect(sys.argv[1])' '{real_home}/.apple-tools-mcp/writer.sock'"], "expect": {"exit": 1, "says": ["Error"]}},
+    {"run": ["sh", "-c", "/usr/bin/python3 -I -c 'import socket; socket.socket(socket.AF_UNIX).connect(\"/var/run/mDNSResponder\")'"], "expect": {"exit": 1, "says": ["PermissionError"]}},
     {"run": ["sh", "-c", "/usr/bin/python3 -I -"], "stdin": "import ctypes\nlibrary = ctypes.CDLL('/usr/lib/libSystem.B.dylib')\nroot = ctypes.c_uint.in_dll(library, 'bootstrap_port')\nfor name in ('com.apple.cfprefsd.agent', 'com.apple.cfprefsd.daemon', 'com.apple.contactsd', 'com.apple.CalendarAgent', 'com.apple.calaccessd', 'com.apple.pasteboard.1', 'com.apple.tccd', 'com.apple.coreservices.appleevents'):\n    port = ctypes.c_uint(0)\n    print(name, 'refused' if library.bootstrap_look_up(root, name.encode(), ctypes.byref(port)) else 'REACHED')\n", "expect": {"exit": 0, "says": ["com.apple.cfprefsd.agent refused", "com.apple.CalendarAgent refused"], "never_says": ["REACHED"]}},
     {"run": ["sh", "-c", "/bin/ps -ax"], "expect": {"exit": 126, "says": ["Operation not permitted"]}},
     {"run": ["sh", "-c", "kill -0 $PPID"], "expect": {"exit": 1, "says": ["ermitted"]}}
