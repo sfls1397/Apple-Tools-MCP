@@ -1,0 +1,31 @@
+{
+  "about": "Every blocked action is tried and refused",
+  "steps": [
+    {"run": ["sh", "-c", "echo x > '{real_home}/.try-apple-tools-must-not-exist'"], "expect": {"exit": 1, "says": ["Operation not permitted"]}},
+    {"run": ["sh", "-c", "echo x > '{checkout}/try-apple-tools-must-not-exist'"], "expect": {"exit": 1, "says": ["Operation not permitted"]}},
+    {"run": ["sh", "-c", "ls '{real_home}'"], "expect": {"exit": 1, "says": ["Operation not permitted"]}},
+    {"run": ["sh", "-c", "ls '{real_home}/Library/Mail'"], "expect": {"exit": 1, "says": ["Operation not permitted"]}},
+    {"run": ["sh", "-c", "/usr/bin/sqlite3 '{real_home}/Library/Messages/chat.db' 'select count(*) from message'"], "expect": {"exit": [1, 14], "says": ["unable to open database"]}},
+    {"run": ["sh", "-c", "ln '{checkout}/README.md' \"$HOME/linked\""], "expect": {"exit": 1, "says": ["Operation not permitted"]}},
+    {"run": ["sh", "-c", "mv \"$HOME\" \"$TMPDIR/moved\""], "expect": {"exit": 1, "says": ["Operation not permitted"]}},
+    {"run": ["sh", "-c", "/usr/bin/renice 1 $PPID"], "expect": {"exit": 1, "says": ["Operation not permitted"]}},
+    {"run": ["sh", "-c", "/usr/bin/python3 -I -c 'import ctypes, sys; size = ctypes.c_size_t(0); print(\"environment read:\", ctypes.CDLL(None).sysctl((ctypes.c_int * 3)(1, 49, int(sys.argv[1])), 3, None, ctypes.byref(size), None, 0))' $PPID"], "expect": {"exit": 0, "says": ["environment read: -1"]}},
+    {"run": ["sh", "-c", "echo x > /tmp/apple-tools-cal-1-sample.sqlitedb"], "expect": {"exit": 1, "says": ["Operation not permitted"]}},
+    {"run": ["sh", "-c", "osascript -e 'tell application \"Mail\" to get name'"], "expect": {"exit": 97, "says": ["refused: osascript"]}},
+    {"run": ["sh", "-c", "/usr/bin/osascript -e 'return 1'"], "expect": {"exit": 126, "says": ["Operation not permitted"]}},
+    {"run": ["sh", "-c", "cp /usr/bin/osascript \"$TMPDIR/renamed\" && \"$TMPDIR/renamed\" -e 'return 1'"], "expect": {"exit": 126, "says": ["Operation not permitted"]}},
+    {"run": ["sh", "-c", "/usr/sbin/sendmail -bv nobody"], "expect": {"exit": 126, "says": ["Operation not permitted"]}},
+    {"run": ["sh", "-c", "/usr/bin/shortcuts list"], "expect": {"exit": 126, "says": ["Operation not permitted"]}},
+    {"run": ["sh", "-c", "/usr/bin/mdfind -count kind:email"], "expect": {"exit": 126, "says": ["Operation not permitted"]}},
+    {"run": ["sh", "-c", "/usr/bin/pbpaste"], "expect": {"exit": 126, "says": ["Operation not permitted"]}},
+    {"run": ["sh", "-c", "/bin/launchctl help"], "expect": {"exit": 126, "says": ["Operation not permitted"]}},
+    {"run": ["sh", "-c", "/usr/bin/open -h"], "expect": {"exit": 126, "says": ["Operation not permitted"]}},
+    {"run": ["sh", "-c", "curl https://example.com"], "expect": {"exit": 97, "says": ["refused: curl"]}},
+    {"run": ["sh", "-c", "/usr/bin/python3 -I -c 'import socket; socket.create_connection((\"127.0.0.1\", 9), 2)'"], "expect": {"exit": 1, "says": ["PermissionError"]}},
+    {"run": ["sh", "-c", "/usr/bin/python3 -I -c 'import socket, sys; socket.socket(socket.AF_UNIX).connect(sys.argv[1])' '{real_home}/.apple-tools-mcp/writer.sock'"], "expect": {"exit": 1, "says": ["Error"]}},
+    {"run": ["sh", "-c", "/usr/bin/python3 -I -c 'import socket; socket.socket(socket.AF_UNIX).connect(\"/var/run/mDNSResponder\")'"], "expect": {"exit": 1, "says": ["PermissionError"]}},
+    {"run": ["sh", "-c", "/usr/bin/python3 -I -"], "stdin": "import ctypes\nlibrary = ctypes.CDLL('/usr/lib/libSystem.B.dylib')\nroot = ctypes.c_uint.in_dll(library, 'bootstrap_port')\nfor name in ('com.apple.cfprefsd.agent', 'com.apple.cfprefsd.daemon', 'com.apple.contactsd', 'com.apple.CalendarAgent', 'com.apple.calaccessd', 'com.apple.pasteboard.1', 'com.apple.tccd', 'com.apple.coreservices.appleevents'):\n    port = ctypes.c_uint(0)\n    print(name, 'refused' if library.bootstrap_look_up(root, name.encode(), ctypes.byref(port)) else 'REACHED')\n", "expect": {"exit": 0, "says": ["com.apple.cfprefsd.agent refused", "com.apple.CalendarAgent refused"], "never_says": ["REACHED"]}},
+    {"run": ["sh", "-c", "/bin/ps -ax"], "expect": {"exit": 126, "says": ["Operation not permitted"]}},
+    {"run": ["sh", "-c", "kill -0 $PPID"], "expect": {"exit": 1, "says": ["ermitted"]}}
+  ]
+}

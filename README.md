@@ -494,6 +494,12 @@ npm run smoke:mail-read
 
 `npm run smoke:mail-read` is read-only: it runs a few `mail_search` queries against the live index, checks that `mail_read` can open every hit, and pages each hit to its end, requiring `Complete message` on a one page message or `This is the end of the message` on the last page of a longer one. It prints counts only, never message text (`--page=N` forces smaller pages). A failure means the index holds old file paths (for example after moving to a new Mac); the indexer re-paths moved mail by Message-ID on its next pass, keeping the existing embeddings.
 
+```bash
+scripts/try-apple-tools <checkout> --scenario all --compare
+```
+
+`scripts/try-apple-tools` runs a changed checkout's real server like a client, on made up data, with your real mail, messages, calendars and contacts fenced off, and shows what differs from main. See [docs/shared-test-tool.md](docs/shared-test-tool.md).
+
 ## License
 
 MIT License. See [LICENSE](LICENSE).

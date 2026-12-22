@@ -1,0 +1,8 @@
+{
+  "about": "A nickname finds that person's texts, with both sides of the talk",
+  "steps": [
+    {"run": ["messages_conversation", "contact=Dad"], "expect": {"exit": 0, "says": ["Can you pick up the ladder", "Yes, I will bring the truck at ten."], "never_says": ["north dock"]}},
+    {"run": ["messages_search", "query=when does parking open", "limit:=2"], "expect": {"exit": 0, "says": ["parking lot opens at seven"]}},
+    {"run": ["messages_recent", "days_back:=7"], "expect": {"exit": 0, "says": ["(Group)", "lighthouse novel"]}}
+  ]
+}
