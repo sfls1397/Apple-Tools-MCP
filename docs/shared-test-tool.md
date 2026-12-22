@@ -17,8 +17,8 @@ Inside an agent's own command sandbox it refuses to start (exit 3), because macO
 |---|---|
 | 0 | Every step did what the scenario expects, and live state is untouched |
 | 1 | A step did not, or the server did not start |
-| 2 | Wrong arguments or an invalid scenario; no step ran |
-| 3 | Refused to start: the fence did not hold, a path fell in the real home, or the checkout is not ready |
+| 2 | Wrong arguments or an invalid scenario; no step of that scenario ran |
+| 3 | Refused: the fence did not hold, a path fell in the real home, or the checkout is not ready; no step of that scenario ran. With `all`, earlier scenarios may have |
 | 4 | A live file that the run could have changed did change |
 
 The last line, `Decisive outcome: ran: ... -> result: ...`, is the reviewer's outcome line. Paste it as it is.
@@ -32,7 +32,7 @@ The last line, `Decisive outcome: ran: ... -> result: ...`, is the reviewer's ou
 
 `blocked-actions` tries each of these and `writes-never-land` calls the real write tools with `confirm`.
 
-What this does not show: a real send, calendar edit or contact edit, the indexer daemon, the HTTP transport, or Mail's and Apple's own behavior. The databases hold only the columns the server reads today, so a change that reads a new column needs that column added to the tool. Times of the run, process numbers and folder names count as equal in `--compare`, and the search index counts only by its file names and sizes. The refusal list is written inside the fence, so a hostile change could edit it; the denials do not depend on it. The tool's own process is not fenced.
+What this does not show: a real send, calendar edit or contact edit, the indexer daemon, the HTTP transport, or Mail's and Apple's own behavior. The databases hold only the columns the server reads today, so a change that reads a new column needs that column added to the tool. Times of the run, process numbers and folder names count as equal in `--compare`, and the search index counts only by its file names and sizes. The refusal list is written inside the fence, so a hostile change could edit it; the denials do not depend on it. A hostile change can also leave a detached process running after the run; it stays inside the fence. The tool's own process is not fenced.
 
 ## Scenario file
 
