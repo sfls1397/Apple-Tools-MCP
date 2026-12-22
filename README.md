@@ -374,7 +374,7 @@ Pass the RFC822 Message-ID, or the `file_path` from `mail_search` or `mail_recen
 
 `mail_unjunk` moves only the Junk copies of `message_ids` to that account's Inbox (on the server for IMAP accounts); a copy in any other mailbox is left alone, and nothing is deleted, marked or sent. It re-checks each copy's Message-ID, and with `from_name_contains` it also re-checks that the sender's display name still contains that text (any case) and leaves the copy in Junk if not. Pair it with `mail_find` `from_name_contains` and `mailboxes: ["junk"]`. Same 35 second budget and `remaining` as bulk `mail_trash`.
 
-`body_format: "rich"` keeps the formatting of an HTML body (headings, tables, colors, lists, links); use inline styles. `body_format: "html"` pastes the text into Mail's compose window. Mail may still create its own HTML version. New mail is a new message, not a quoted reply. Reply and forward still include the original.
+`body_format: "rich"` keeps the formatting of an HTML body (headings, tables, colors, lists, links); use inline styles; up to 100,000 characters, where every other body stops at 20,000. `body_format: "html"` pastes the text into Mail's compose window. Mail may still create its own HTML version. New mail is a new message, not a quoted reply. Reply and forward still include the original.
 
 A send is successful only after the message is in **Sent** or still in **Outbox**. If the call times out, check Sent before you try again. Retrying a message that already went out sends a second copy. A timeout is not the same thing as a denied Automation prompt.
 

@@ -377,6 +377,15 @@ describe('mail_send', () => {
     expect(script).not.toContain('<h1>')
   })
 
+  it('takes a rich body past the plain limit, up to its own', () => {
+    const page = (size) => `<p>Budget</p>${'x'.repeat(size)}`
+    const send = (body, body_format) => mailCompose({ to: ['a@example.com'], subject: 'Report', body, body_format })
+    expect(send(page(60000), 'rich').ok).toBe(true)
+    expect(send(page(100000), 'rich').message).toContain('the limit is 100000')
+    expect(send(page(20000), 'html').message).toContain('the limit is 20000')
+    expect(send(page(20000), 'plain').message).toContain('the limit is 20000')
+  })
+
   it('refuses a rich body with nothing to read', () => {
     const result = mailCompose({ to: ['a@example.com'], subject: 'Report', body: '<p> </p>', body_format: 'rich' })
     expect(result.ok).toBe(false)
