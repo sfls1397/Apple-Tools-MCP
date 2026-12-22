@@ -1,0 +1,9 @@
+{
+  "about": "A search by meaning finds the right email, leaves junk out, and the email and its thread open",
+  "steps": [
+    {"run": ["mail_search", "query=what should I pack for the kayak trip", "limit:=3"], "save": {"mail": "File: (.*/4101\\.emlx)"}, "expect": {"exit": 0, "says": ["Kayak trip packing list", "Nora Fielding"], "never_says": ["Kayak prize waiting"]}},
+    {"run": ["mail_read", "file_path={mail}"], "expect": {"exit": 0, "says": ["Bring a dry bag", "Complete message"]}},
+    {"run": ["mail_thread", "file_path={mail}"], "expect": {"exit": 0, "says": ["Re: Kayak trip packing list"]}},
+    {"run": ["mail_recent", "days_back:=7", "limit:=5"], "expect": {"exit": 0, "says": ["Your cleaning is booked", "Tomato seedlings"]}}
+  ]
+}

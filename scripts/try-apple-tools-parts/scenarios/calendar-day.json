@@ -1,0 +1,9 @@
+{
+  "about": "Tomorrow's events, free time and a search by meaning, with meeting passcodes left out",
+  "steps": [
+    {"run": ["calendar_date", "date=tomorrow"], "expect": {"exit": 0, "says": ["Kayak trip", "Budget call", "Trash day"], "never_says": ["Dental cleaning", "samplesecret", "864209"]}},
+    {"run": ["calendar_free_time", "date=tomorrow"], "expect": {"exit": 0, "says": ["11:00"]}},
+    {"run": ["calendar_search", "query=teeth appointment", "days_ahead:=30", "limit:=2"], "expect": {"exit": 0, "says": ["Dental cleaning"], "never_says": ["samplesecret", "864209"]}},
+    {"run": ["calendar_upcoming", "limit:=5"], "expect": {"exit": 0, "says": ["Kayak trip"], "never_says": ["samplesecret"]}}
+  ]
+}

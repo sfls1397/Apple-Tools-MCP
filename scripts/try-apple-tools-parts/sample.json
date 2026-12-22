@@ -1,0 +1,26 @@
+{
+  "contacts": [
+    {"first": "Nora", "last": "Fielding", "organization": "Harbor Kayak Club", "emails": ["nora@example.com"], "phones": ["+1 (555) 555-0111"]},
+    {"first": "Theo", "last": "Marsh", "nickname": "Dad", "emails": ["theo@example.com"], "phones": ["+1 (555) 555-0122"]},
+    {"first": "Priya", "last": "Okafor", "organization": "Lakeside Dental", "job": "Office manager", "emails": ["priya@example.net"], "phones": ["+1 (555) 555-0133"]}
+  ],
+  "mail": [
+    {"id": 4101, "from": "Nora Fielding <nora@example.com>", "to": "Sam Sample <sam@example.com>", "subject": "Kayak trip packing list", "days_ago": 3, "at": "09:15", "text": "Hi Sam,\n\nBring a dry bag, a spare paddle and lunch. We launch at the north dock.\n\nNora"},
+    {"id": 4102, "mailbox": "Sent Messages", "from": "Sam Sample <sam@example.com>", "to": "Nora Fielding <nora@example.com>", "subject": "Re: Kayak trip packing list", "days_ago": 3, "at": "11:40", "text": "I have two dry bags, so I will bring one for you."},
+    {"id": 4103, "from": "Lakeside Dental <priya@example.net>", "to": "Sam Sample <sam@example.com>", "subject": "Your cleaning is booked", "days_ago": 2, "at": "14:05", "text": "Your cleaning is booked. Confirm or move it on our site.", "html": "<p>Your cleaning is booked.</p><p><a href=\"https://dental.example.net/confirm?visit=42&amp;from=mail\">Confirm the visit</a> or <a href=\"https://dental.example.net/move?visit=42\">move it</a>.</p>"},
+    {"id": 4104, "from": "Garden Shop <news@example.org>", "to": "Sam Sample <sam@example.com>", "subject": "Tomato seedlings are in", "days_ago": 6, "at": "08:00", "text": "Twelve kinds of tomato seedlings arrived this week."},
+    {"id": 4105, "mailbox": "Junk", "from": "Prize Desk <winner@example.org>", "to": "Sam Sample <sam@example.com>", "subject": "Kayak prize waiting", "days_ago": 1, "at": "03:00", "text": "You won a kayak. Reply now."}
+  ],
+  "messages": [
+    {"with": "+15555550122", "text": "Can you pick up the ladder on Saturday?", "days_ago": 2, "at": "17:20"},
+    {"with": "+15555550122", "from_me": true, "text": "Yes, I will bring the truck at ten.", "days_ago": 2, "at": "17:31", "attributed": true},
+    {"with": "+15555550111", "text": "The north dock parking lot opens at seven.", "days_ago": 1, "at": "19:05", "attributed": true},
+    {"with": ["+15555550111", "+15555550133"], "group": "Book Club", "from": "+15555550133", "text": "Next month we read the lighthouse novel.", "days_ago": 4, "at": "20:10"}
+  ],
+  "events": [
+    {"title": "Kayak trip", "in_days": 1, "at": "09:00", "minutes": 120, "calendar": "Home", "location": "North dock", "people": ["Nora Fielding"]},
+    {"title": "Budget call", "in_days": 1, "at": "13:00", "minutes": 60, "calendar": "Work", "notes": "Join https://meet.example.com/j/123456789?pwd=samplesecret\nPasscode: 864209", "location": "https://meet.example.com/j/123456789?pwd=samplesecret"},
+    {"title": "Trash day", "in_days": 1, "all_day": true, "calendar": "Home", "weeks": 4},
+    {"title": "Dental cleaning", "in_days": 8, "at": "10:30", "minutes": 45, "calendar": "Home", "location": "Lakeside Dental"}
+  ]
+}

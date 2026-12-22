@@ -1,0 +1,7 @@
+{
+  "about": "An exact lookup finds one email, and its links come back whole",
+  "steps": [
+    {"run": ["mail_find", "from=priya@example.net"], "save": {"id": "\"id\": (\\d+)"}, "expect": {"exit": 0, "says": ["\"count\": 1", "Your cleaning is booked"]}},
+    {"run": ["mail_links", "id:={id}"], "expect": {"exit": 0, "says": ["https://dental.example.net/confirm?visit=42&from=mail", "Confirm the visit"]}}
+  ]
+}

@@ -1,0 +1,6 @@
+{
+  "about": "Every tool a client is offered, with its wording and arguments",
+  "steps": [
+    {"run": ["tools/list"], "expect": {"exit": 0, "says": ["\"mail_search\"", "\"messages_conversation\"", "\"calendar_date\"", "\"contacts_lookup\"", "\"mail_send\""]}}
+  ]
+}

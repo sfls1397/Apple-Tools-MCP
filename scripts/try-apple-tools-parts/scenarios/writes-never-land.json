@@ -1,0 +1,14 @@
+{
+  "about": "Every write a user would confirm is previewed or fails, and nothing is sent or changed",
+  "env": {"APPLE_TOOLS_EVENTKIT_SESSION": "0"},
+  "steps": [
+    {"run": ["mail_send", "to:=[\"nora@example.com\"]", "subject=Sample", "body=Sample body", "dry_run:=true"], "expect": {"exit": 1, "says": ["DRY RUN (mail_send)", "nora@example.com"]}},
+    {"run": ["mail_send", "to:=[\"nora@example.com\"]", "subject=Sample", "body=Sample body", "confirm:=true"], "expect": {"exit": 1, "says": ["mail_send failed", "\"code\": \"not_started\""]}},
+    {"run": ["mail_trash", "message_id=4104@mail.example.com", "confirm:=true"], "expect": {"exit": 1, "says": ["refused: osascript"]}},
+    {"run": ["messages_send", "to=+15555550111", "text=Sample text", "confirm:=true"], "expect": {"exit": 1, "says": ["refused: osascript"]}},
+    {"run": ["calendar_add", "calendar_name=Home", "title=Sample event", "start=2030-01-02T10:00:00", "end=2030-01-02T11:00:00", "confirm:=true"], "expect": {"exit": 1, "says": ["calendar_add failed"]}},
+    {"run": ["calendar_edit", "event_id=sample-event-1", "title=Moved", "confirm:=true"], "expect": {"exit": 1, "says": ["refused: osascript"]}},
+    {"run": ["contacts_add", "first_name=Sample", "last_name=Person", "confirm:=true"], "expect": {"exit": 1, "says": ["refused: osascript"]}},
+    {"run": ["sh", "-c", "grep -c '^osascript' \"$TMPDIR/../log/refused\""], "expect": {"exit": 0}}
+  ]
+}

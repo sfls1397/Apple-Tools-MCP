@@ -1,0 +1,10 @@
+{
+  "about": "Error case: a wrong call gets a plain answer, and the server keeps working",
+  "steps": [
+    {"run": ["mail_read", "file_path={real_home}/Library/Mail/V10/sample.emlx"], "expect": {"exit": 0, "says": ["Invalid file path"]}},
+    {"run": ["mail_find"], "expect": {"exit": 1, "says": ["add at least one of"]}},
+    {"run": ["calendar_date", "date=the blue one"], "expect": {"exit": 1}},
+    {"run": ["no_such_tool"], "expect": {"exit": [1, 2]}},
+    {"run": ["contacts_lookup", "identifier=Theo Marsh"], "expect": {"exit": 0, "says": ["theo@example.com"]}}
+  ]
+}

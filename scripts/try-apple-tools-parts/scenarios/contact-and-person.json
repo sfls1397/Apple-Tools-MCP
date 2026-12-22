@@ -1,0 +1,9 @@
+{
+  "about": "A contact opens, and one search gathers that person's mail, texts and events",
+  "steps": [
+    {"run": ["contacts_lookup", "identifier=(555) 555-0111"], "expect": {"exit": 0, "says": ["Nora Fielding", "nora@example.com"]}},
+    {"run": ["contacts_search", "query=dental"], "expect": {"exit": 0, "says": ["Priya Okafor"]}},
+    {"run": ["person_search", "name=Nora Fielding"], "expect": {"exit": 0, "says": ["Kayak trip packing list", "parking lot opens at seven"]}},
+    {"run": ["smart_search", "query=kayak trip"], "expect": {"exit": 0, "says": ["EMAILS", "CALENDAR"]}}
+  ]
+}
