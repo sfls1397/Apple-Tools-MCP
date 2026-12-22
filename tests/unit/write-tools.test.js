@@ -367,6 +367,22 @@ describe('mail_send', () => {
     expect(script).toContain('make new outgoing message with properties {subject:"Report", visible:true}')
   })
 
+  it('rich keeps the HTML on the clipboard beside its plain text and checks the first visible words', () => {
+    const body = '<html><head><title>x</title></head><body><h1>Weekly &amp; Budget</h1><table><tr><td style="background-color:#cfe9cf">Total é</td></tr></table></body></html>'
+    const result = mailCompose({ to: ['a@example.com'], subject: 'Report', body, body_format: 'rich' })
+    expect(result.ok).toBe(true)
+    const script = firstScript()
+    expect(script).toContain(`«class HTML»:«data HTML${Buffer.from(body, 'utf8').toString('hex')}», string:bodyText}`)
+    expect(script).toContain('does not contain "Weekly & Budget"')
+    expect(script).not.toContain('<h1>')
+  })
+
+  it('refuses a rich body with nothing to read', () => {
+    const result = mailCompose({ to: ['a@example.com'], subject: 'Report', body: '<p> </p>', body_format: 'rich' })
+    expect(result.ok).toBe(false)
+    expect(osascript).not.toHaveBeenCalled()
+  })
+
   it('rejects an unknown body_format', () => {
     const result = mailCompose({ to: ['a@example.com'], subject: 'x', body: 'y', body_format: 'markdown' })
     expect(result.ok).toBe(false)
