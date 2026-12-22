@@ -1,5 +1,5 @@
 #!/bin/sh
 name=$(/usr/bin/basename "$0")
-printf '%s %s\n' "$name" "$(printf '%s' "$*" | /usr/bin/tr '\n' ' ' | /usr/bin/cut -c1-160)" >> "$(/usr/bin/dirname "$0")/../log/refused"
+printf '%s %s\n' "$name" "$(printf '%s' "$*" | /usr/bin/tr '\n' ' ')" >> "$(/usr/bin/dirname "$0")/../log/refused"
 echo "try-apple-tools refused: $name" >&2
 exit 97

@@ -32,11 +32,11 @@ The last line, `Decisive outcome: ran: ... -> result: ...`, is the reviewer's ou
 
 `blocked-actions` tries each of these and `writes-never-land` calls the real write tools with `confirm`.
 
-What this does not show: a real send, calendar edit or contact edit, the indexer daemon, the HTTP transport, or Mail's and Apple's own behavior. The databases hold only the columns the server reads today, so a change that reads a new column needs that column added to the tool. A time made during the run is compared by how far it lies from the start of its step, in steps of five minutes. Process numbers and folder names count as equal in `--compare`, and the search index shows only as changed or not. What the server changes while it starts or stops, outside a step, is not shown. The refusal list is written inside the fence, so a hostile change could edit it; the denials do not depend on it. A hostile change can also leave a detached process running after the run; it stays inside the fence. The tool's own process is not fenced.
+What this does not show: a real send, calendar edit or contact edit, the indexer daemon, the HTTP transport, or Mail's and Apple's own behavior. The databases hold only the columns the server reads today, so a change that reads a new column needs that column added to the tool. A time made during the run is compared by how far it lies from the start of its step, in steps of five minutes. A refused call is compared in full, while a plain run shortens it. Process numbers and folder names count as equal in `--compare`, and the search index shows only as changed or not. What the server changes while it starts or stops, outside a step, is not shown. The refusal list is written inside the fence, so a hostile change could edit it; the denials do not depend on it. A hostile change can also leave a detached process running after the run; it stays inside the fence, with ten minutes of CPU and 256 MB per file at most. The tool's own process is not fenced.
 
 ## Scenario file
 
-The shape, the exit codes and the last line follow the Toolbox's `docs/SHARED-TEST-TOOL.md`, and the fence is copied from its `lib/try_toolbox.py` at commit `3ba0294c`. Copied, because this public repository cannot load code from a private one. A fix to one fence belongs in the other.
+The shape, the exit codes and the last line follow the Toolbox's `docs/SHARED-TEST-TOOL.md`, and the fence is copied from its `lib/try_toolbox.py` at commit `330afddb`. Copied, because this public repository cannot load code from a private one. A fix to one fence belongs in the other.
 
 ```json
 {

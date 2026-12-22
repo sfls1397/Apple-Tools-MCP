@@ -90,7 +90,7 @@ import datetime
 home, away = Path(sys.argv[2]) / 'seeded', Path(sys.argv[2]) / 'away'
 home.mkdir()
 entry = {'id': 1, 'from': 'a@example.com', 'to': 'b@example.com', 'subject': 's', 'text': 't'}
-for box in (str(away), '../../../../../away'):
+for box in (str(away), '../../../../../away', 'x/../y'):
     try:
         tool.write_mail(home, [dict(entry, mailbox=box)], datetime.datetime.now(tool.ZONE))
     except tool.BadScenario as error:

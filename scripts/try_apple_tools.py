@@ -195,6 +195,8 @@ def load_scenario(path):
     if not str(scenario.get('about') or '').strip() or not isinstance(scenario.get('steps'), list) or not scenario['steps']:
         raise BadScenario(f'{path.name} needs "about" and at least one step')
     checked(scenario.get('seed', {}), SEED_FIELDS, f'{path.name} seed')
+    if not isinstance(scenario.get('seed', {}).get('files', {}), dict):
+        raise BadScenario(f'{path.name} seed files is an object of path and content')
     for number, step in enumerate(scenario['steps'], 1):
         where = f'{path.name} step {number}'
         checked(step, STEP_FIELDS, where)
@@ -240,7 +242,7 @@ def settings(scratch, mark):
 
 
 def inside(home, path, what):
-    if not path.resolve().is_relative_to(home.resolve()):
+    if '\0' in str(path) or '..' in path.parts or home.resolve() not in path.resolve().parents:
         raise BadScenario(f'{what} leaves the throwaway home')
     return path
 
@@ -454,7 +456,7 @@ class Bench:
         for kind, write in WRITERS.items():
             try:
                 write(self.home, seed.get(kind, []), self.now)
-            except (KeyError, TypeError, ValueError, AttributeError, sqlite3.Error) as error:
+            except (KeyError, TypeError, ValueError, AttributeError, OverflowError, sqlite3.Error) as error:
                 raise BadScenario(f'the {kind} seed could not be written: {type(error).__name__} {error}') from error
         for name, content in seed.get('files', {}).items():
             path = inside(self.home, self.home / name, f'seed file {name}')
@@ -466,7 +468,7 @@ class Bench:
             self.environment[name] = str(value)
 
     def start(self, command, seconds, **pipes):
-        return subprocess.Popen(['/bin/sh', '-c', f'ulimit -t {seconds}; exec {SANDBOX} -D "OWN=$$" -p "$0" "$@"', self.policy, *command], cwd=self.home, env=self.environment,
+        return subprocess.Popen(['/bin/sh', '-c', f'ulimit -t {seconds}; ulimit -f 524288; exec {SANDBOX} -D "OWN=$$" -p "$0" "$@"', self.policy, *command], cwd=self.home, env=self.environment,
                                 start_new_session=True, **pipes)
 
     def fenced(self, command, stdin='', seconds=STEP_SECONDS):
@@ -502,7 +504,7 @@ class Bench:
             found = None
         if not isinstance(found, dict):
             said = [line for line in errors.splitlines() if re.match(r'(?:file://|[A-Za-z]*Error\b)', line)] or [(errors or output).strip()[-300:]]
-            return f'the server cannot start, because its modules do not load: {" ".join(said)[:400]}'
+            return f'the server cannot start, because its modules do not load: {" ".join(said)[:400] or "they ended without an answer"}'
         if found:
             raise Refusal('state paths fall inside the real home: ' + '; '.join(f'{name} is {path}' for name, path in sorted(found.items())[:5]))
         return None
@@ -789,7 +791,7 @@ def prepare(checkout, scratch):
 def show(run):
     print(f'== {run["name"]} ==')
     print('\n'.join(run['texts']))
-    print('refused calls: ' + ('; '.join(run['refused']) if run['refused'] else 'none'))
+    print('refused calls: ' + ('; '.join(call[:160] for call in run['refused']) if run['refused'] else 'none'))
     print(f'when the client left, the server: {run["ended"]}')
     if run['failure']:
         print(f'FAILED: {run["failure"]}')
