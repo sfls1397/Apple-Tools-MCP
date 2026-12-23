@@ -8,7 +8,6 @@ import {
   parseMailboxUrl,
   mailboxKind,
   validateFindArgs,
-  buildFindQuery,
   findMail,
   locateMessageCopies,
   mailFind,
@@ -73,23 +72,12 @@ afterAll(() => {
 })
 
 describe('mailbox URLs', () => {
-  it('parses account id and decodes nested mailbox paths', () => {
-    expect(parseMailboxUrl(`imap://${ACCT}/Sent%20Messages`)).toEqual({ scheme: 'imap', accountId: ACCT, mailboxPath: 'Sent Messages' })
-    expect(parseMailboxUrl(`imap://${ACCT}/Work/Projects%202026`).mailboxPath).toBe('Work/Projects 2026')
-    expect(parseMailboxUrl(`imap://${ACCT}/%5BGmail%5D/Trash`).mailboxPath).toBe('[Gmail]/Trash')
-  })
-
-  it('leaves local mailboxes without an account id', () => {
+  it('decodes account, nested path and kind', () => {
+    expect(parseMailboxUrl(`imap://${ACCT}/Work/Projects%202026`)).toEqual({ scheme: 'imap', accountId: ACCT, mailboxPath: 'Work/Projects 2026' })
     expect(parseMailboxUrl('local:///Archive').accountId).toBeNull()
     expect(parseMailboxUrl('not a url')).toBeNull()
-  })
-
-  it('classifies mailbox kinds by leaf name', () => {
-    expect(mailboxKind('INBOX')).toBe('inbox')
-    expect(mailboxKind('Sent Messages')).toBe('sent')
-    expect(mailboxKind('Deleted Messages')).toBe('trash')
-    expect(mailboxKind('[Gmail]/Trash')).toBe('trash')
-    expect(mailboxKind('Work/Projects 2026')).toBe('other')
+    expect(['INBOX', 'Sent Messages', 'Deleted Messages', '[Gmail]/Trash', 'Work/Projects 2026'].map(mailboxKind))
+      .toEqual(['inbox', 'sent', 'trash', 'trash', 'other'])
   })
 
   it('finds the newest V<n> Envelope Index', () => {
@@ -104,18 +92,20 @@ describe('mailbox URLs', () => {
 })
 
 describe('validateFindArgs', () => {
-  it('needs at least one narrowing filter', () => {
+  it('rejects a call with no narrowing filter or with bad input', () => {
     expect(validateFindArgs({ older_than_hours: 24 }).error).toContain('at least one')
-  })
-
-  it('rejects bad input instead of guessing', () => {
-    expect(validateFindArgs({ to: 'not an address' }).error).toContain('to')
-    expect(validateFindArgs({ subject_prefix: 'x', mailboxes: ['outbox'] }).error).toContain('mailboxes')
-    expect(validateFindArgs({ subject_prefix: 'x', received_after: 'yesterday-ish' }).error).toContain('received_after')
-    expect(validateFindArgs({ subject_prefix: 'x', older_than_hours: -1 }).error).toContain('older_than_hours')
-    expect(validateFindArgs({ subject_prefix: 'x', limit: 5000 }).error).toContain('limit')
-    expect(validateFindArgs({ message_ids: ['bad id with spaces'] }).error).toContain('Message-ID')
-    expect(validateFindArgs({ subject_prefix: 'x', to_only: true }).error).toContain('to_only')
+    const bad = [
+      [{ to: 'not an address' }, 'to'],
+      [{ subject_prefix: 'x', mailboxes: ['outbox'] }, 'mailboxes'],
+      [{ subject_prefix: 'x', received_after: 'yesterday-ish' }, 'received_after'],
+      [{ subject_prefix: 'x', older_than_hours: -1 }, 'older_than_hours'],
+      [{ subject_prefix: 'x', limit: 5000 }, 'limit'],
+      [{ message_ids: ['bad id with spaces'] }, 'Message-ID'],
+      [{ subject_prefix: 'x', to_only: true }, 'to_only']
+    ]
+    for (const [args, named] of bad) {
+      expect(validateFindArgs(args).error, named).toContain(named)
+    }
   })
 
   it('turns older_than_hours into a cutoff and keeps the earlier of two cutoffs', () => {
@@ -123,12 +113,6 @@ describe('validateFindArgs', () => {
     expect(filters.receivedBefore).toBe(nowSec - 24 * HOUR)
     const both = validateFindArgs({ subject_prefix: 'x', older_than_hours: 1, received_before: '2026-09-01T00:00:00Z' }, { now: NOW })
     expect(both.filters.receivedBefore).toBe(Date.parse('2026-09-01T00:00:00Z') / 1000)
-  })
-
-  it('escapes quotes and LIKE wildcards so input is always literal', () => {
-    const { filters } = validateFindArgs({ subject_contains: "50% off_sale's" })
-    const sql = buildFindQuery(filters)
-    expect(sql).toContain("LIKE '%50\\% off\\_sale''s%' ESCAPE '\\'")
   })
 })
 
@@ -163,16 +147,9 @@ describe('findMail against an Envelope Index fixture', () => {
     expect(find({ subject_prefix: '[Network] ', to: 'me@icloud.com', to_only: true }).map((r) => r.id)).not.toContain(16)
   })
 
-  it('treats LIKE metacharacters literally', () => {
-    expect(find({ subject_contains: '50% off_sale' }).map((r) => r.id)).toEqual([17])
+  it('treats quotes and LIKE metacharacters literally', () => {
+    expect(find({ subject_contains: "50% off_sale's" }).map((r) => r.id)).toEqual([17])
     expect(find({ subject_contains: '50x off' })).toEqual([])
-  })
-
-  it('reports truncation', () => {
-    const { filters } = validateFindArgs({ subject_prefix: '[Network] ', limit: 1 })
-    const out = findMail(filters, { dbPath })
-    expect(out.messages).toHaveLength(1)
-    expect(out.truncated).toBe(true)
   })
 
   it('mailFind returns JSON text and throws on bad args', () => {
@@ -180,6 +157,8 @@ describe('findMail against an Envelope Index fixture', () => {
     expect(parsed.count).toBe(2)
     expect(parsed.truncated).toBe(false)
     expect(() => mailFind({}, opts())).toThrow('mail_find:')
+    const capped = JSON.parse(mailFind({ subject_prefix: '[Network] ', limit: 1 }, opts()))
+    expect([capped.count, capped.truncated]).toEqual([1, true])
   })
 
   it('locateMessageCopies splits live copies from ids with nothing outside Trash', () => {

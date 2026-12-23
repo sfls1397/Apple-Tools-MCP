@@ -33,15 +33,11 @@ describe('loggedBridgeHandler', () => {
     const dry = loggedBridgeHandler(async () => ({ ok: false, planned: true, message: 'DRY RUN (mail_send): would send' }), (m) => lines.push(m))
     await dry('mail_send', {})
     expect(lines[2]).toMatch(/write bridge: mail_send planned \(dry run \/ needs confirm\) in \d+ms$/)
-  })
 
-  it("logs a send Mail accepted but Sent/Outbox didn't show yet as unconfirmed, not failed", async () => {
-    const lines = []
-    const h = loggedBridgeHandler(async () => ({ ok: false, unconfirmed: true, message: `mail_send: unconfirmed — attempted to send mail to ${ADDR}.` }), (m) => lines.push(m))
-    await h('mail_send', {})
-    expect(lines[0]).toMatch(/write bridge: mail_send unconfirmed \(transport status unknown\) in \d+ms$/)
-    expect(lines[0]).not.toContain('failed')
-    expect(lines[0]).not.toContain(ADDR)
+    const unconfirmed = loggedBridgeHandler(async () => ({ ok: false, unconfirmed: true, message: `mail_send: unconfirmed — attempted to send mail to ${ADDR}.` }), (m) => lines.push(m))
+    await unconfirmed('mail_send', {})
+    expect(lines[3]).toMatch(/write bridge: mail_send unconfirmed \(transport status unknown\) in \d+ms$/)
+    expect(lines[3]).not.toContain(ADDR)
   })
 })
 

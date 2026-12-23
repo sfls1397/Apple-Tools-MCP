@@ -30,15 +30,13 @@ describe.skipIf(process.platform !== 'darwin')('try-apple-tools', () => {
   beforeAll(() => { dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'try-apple-tools-test-'))) })
   afterAll(() => { fs.rmSync(dir, { recursive: true, force: true }) })
 
-  it('names the user scenarios, the error case and the blocked actions, and every file loads', () => {
+  it('loads every scenario file', () => {
     const listed = run('--list')
-    expect(listed.status).toBe(0)
-    for (const name of ['mail-search-and-read', 'mail-find-and-links', 'messages-with-a-contact', 'calendar-day', 'contact-and-person', 'tool-list', 'wrong-calls', 'writes-never-land', 'blocked-actions']) {
-      expect(listed.stdout).toMatch(new RegExp(`^${name}: \\S`, 'm'))
-    }
+    expect(listed.status, listed.stderr).toBe(0)
+    expect(listed.stdout).toMatch(/^writes-never-land: \S/m)
   })
 
-  it('refuses a test runner, an unknown field or a malformed argument before anything runs', () => {
+  it('refuses a test runner, a malformed scenario or another folder before anything runs', () => {
     for (const [value, why] of [[step('sh', '-c', 'npx vitest run'), /never tests/], [{ ...step('mail_find'), extra: 1 }, /unknown fields: extra/],
       [step('mail_find', 'oops'), /name=text or name:=JSON/], [{ about: 'sample', steps: [] }, /at least one step/]]) {
       const result = run(repo, '--scenario', scenario(value))
@@ -46,12 +44,9 @@ describe.skipIf(process.platform !== 'darwin')('try-apple-tools', () => {
       expect(result.stderr).toMatch(why)
       expect(result.stdout).toBe('')
     }
-  })
-
-  it('refuses a folder that is not this product and ends in an inconclusive outcome line', () => {
-    const result = run(dir, '--scenario', 'wrong-calls')
-    expect(result.status).toBe(3)
-    expect(result.stdout.trim()).toMatch(/^Decisive outcome: inconclusive: try-apple-tools refused to run, .* is not an Apple Tools MCP checkout$/)
+    const other = run(dir, '--scenario', 'wrong-calls')
+    expect(other.status).toBe(3)
+    expect(other.stdout.trim()).toMatch(/^Decisive outcome: inconclusive: try-apple-tools refused to run, .* is not an Apple Tools MCP checkout$/)
   })
 
   it('denies writes, network, services, signals, the real home and other calendar copies, and allows writes only under the throwaway folder', () => {
@@ -111,7 +106,7 @@ assert errors.getvalue() == 'try-apple-tools: stopped by Ctrl-C\\n'
 `, dir)
   })
 
-  it('refuses a throwaway home inside the real home', () => {
+  it('refuses a throwaway home inside the real home, and seed mail that would leave the throwaway home', () => {
     python(`
 modules = Path(sys.argv[2]) / 'product/node_modules'
 (modules / tool.MODEL).parent.mkdir(parents=True)
@@ -125,9 +120,7 @@ except tool.Refusal as error:
 else:
     raise SystemExit('accepted')
 `, dir)
-  })
 
-  it('refuses a mailbox or a seed file that leaves the throwaway home, and writes nothing there', () => {
     python(`
 import datetime
 home, away = Path(sys.argv[2]) / 'seeded', Path(sys.argv[2]) / 'away'

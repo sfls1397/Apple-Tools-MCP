@@ -106,11 +106,10 @@ Reads and writes hit different gates and must not be conflated. Contacts and Cal
 - **Indexer daemon**: `npm run indexer` (or `node index.js --mode=indexer`)
 - **Run all tests**: `npm test`
 - **Unit tests**: `npm run test:unit`
-- **Integration tests**: `npm run test:integration`
+- **Integration tests**: `RUN_E2E_TESTS=1 npm run test:integration` (the periodic-indexing end-to-end case; skipped without the variable)
 - **Coverage**: `npm run test:coverage`
 - **Indexing tests**: `npm run test:idx`
 - **Security tests**: `npm run test:security`
-- **Performance tests**: `npm run perf` (also `perf:quick`, `perf:stress`, `perf:search`, etc.)
 - **Rebuild index**: `npm run build-index` (indexes all email history by default; set `APPLE_TOOLS_INDEX_DAYS_BACK=30` to cap the lookback window)
 - **Audit index**: `npm run audit`
 - **Try a change like a user**: `scripts/try-apple-tools <checkout> --scenario all --compare` (real server over stdio, made up data, live stores fenced off; `docs/shared-test-tool.md`). Never try a changed server by hand on the real home.
@@ -130,7 +129,7 @@ Reads and writes hit different gates and must not be conflated. Contacts and Cal
 
 ## Common Patterns
 
-- **File naming**: Source files use `camelCase.js`; test files use `kebab-case.test.js`; perf tests use `kebab-case.perf.test.js`
+- **File naming**: Source files use `camelCase.js`; test files use `kebab-case.test.js`
 - **Function naming**: `camelCase` with semantic prefixes -- `get*` (data retrieval), `format*` (output formatting), `search*` (vector search), `validate*` (input validation), `escape*` (injection prevention), `safe*` (secure shell wrappers), `index*` (indexing operations)
 - **Constants**: `SCREAMING_SNAKE_CASE`; millisecond values suffixed with `_MS`
 - **MCP tool names**: `snake_case` (e.g., `mail_search`, `calendar_free_time`, `person_search`)
@@ -140,5 +139,5 @@ Reads and writes hit different gates and must not be conflated. Contacts and Cal
 - **CI/CD**: GitHub Release `published` triggers npm Trusted Publishing through OIDC after the macOS unit/security test gate. Privacy scanning covers full Git history on push/PR and package contents before publish. A Test and Publish run can fail after 15 minutes with no step run because GitHub had no free macOS runner (annotation `not acquired by Runner`): read the annotation, then rerun the failed job (`gh run rerun <run> --failed`); it can take more than one try.
 - **Security pattern**: All subprocess execution goes through `lib/shell.js` wrappers with `shell: false`; all user input goes through `lib/validators.js`
 - **Test graceful skipping**: Tests use `describe.skipIf(!condition)` to skip when macOS data sources are unavailable
-- **Daemon mode changes**: `tests/unit/write-tools.test.js` (`only the indexer daemon serves the write bridge`) asserts the text of the `index.js` daemon startup branch. Run it before the first exact-head gate whenever you split or rename a daemon mode. `tests/unit/indexer-bridge-isolation.test.js` is the production-entrypoint regression (disposable HOME, stalled or blocked index worker, `dry_run` mail preview only, never a send); keep it passing and extend it rather than replacing it.
+- **Daemon mode changes**: `tests/unit/indexer-bridge-isolation.test.js` is the production-entrypoint regression (disposable HOME, stalled or blocked index worker, `dry_run` mail preview only, never a send). Run it before the first exact-head gate whenever you split or rename a daemon mode; keep it passing and extend it rather than replacing it.
 - **Caching pattern**: In-memory `Map`-based caches with TTL expiry and max-entry limits throughout `search.js` and `contacts.js`

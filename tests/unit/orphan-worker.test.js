@@ -1,6 +1,6 @@
 
 import { describe, it, expect } from 'vitest'
-import { isOrphanedIndexWorker, readProcessInfo, reapOrphanedIndexWorker } from '../../lib/orphanWorker.js'
+import { readProcessInfo, reapOrphanedIndexWorker } from '../../lib/orphanWorker.js'
 
 const UID = 501
 const WORKER_ARGS = '/opt/node/bin/node /opt/lib/node_modules/apple-tools-mcp/index.js --mode=indexer --indexer-worker'
@@ -26,18 +26,6 @@ function fakeHost ({ holder, info, diesOn = 'SIGTERM' }) {
     }
   }
 }
-
-describe('isOrphanedIndexWorker', () => {
-  it('needs PPID 1, the same user and both worker flags', () => {
-    expect(isOrphanedIndexWorker({ ppid: 1, uid: UID, args: WORKER_ARGS }, UID)).toBe(true)
-    expect(isOrphanedIndexWorker({ ppid: 2505, uid: UID, args: WORKER_ARGS }, UID)).toBe(false)
-    expect(isOrphanedIndexWorker({ ppid: 1, uid: 0, args: WORKER_ARGS }, UID)).toBe(false)
-    expect(isOrphanedIndexWorker({ ppid: 1, uid: UID, args: '/opt/node/bin/node index.js --mode=indexer' }, UID)).toBe(false)
-    expect(isOrphanedIndexWorker({ ppid: 1, uid: UID, args: 'node apple-tools-mcp/index.js' }, UID)).toBe(false)
-    expect(isOrphanedIndexWorker({ ppid: 1, uid: UID, args: 'node x.js --indexer-workers --mode=indexer' }, UID)).toBe(false)
-    expect(isOrphanedIndexWorker(null, UID)).toBe(false)
-  })
-})
 
 describe('readProcessInfo', () => {
   it('parses ps output and reads this process', () => {
@@ -72,21 +60,24 @@ describe('reapOrphanedIndexWorker', () => {
     expect(host.signals).toEqual([[4658, 'SIGTERM']])
   })
 
-  it.each([
-    ['no lock file', null, null],
-    ['a dead holder', { state: 'dead', pid: 4658 }, { ppid: 1, uid: UID, args: WORKER_ARGS }],
-    ['this process', { state: 'running', pid: 100 }, { ppid: 1, uid: UID, args: WORKER_ARGS }],
-    ['a live daemon\'s worker', { state: 'running', pid: 4658 }, { ppid: 2505, uid: UID, args: WORKER_ARGS }],
-    ['a stdio MCP client that won the lock', { state: 'stuck', pid: 4658 }, { ppid: 1, uid: UID, args: '/opt/node/bin/node /opt/apple-tools-mcp/index.js' }],
-    ['another user\'s process', { state: 'stuck', pid: 4658 }, { ppid: 1, uid: 0, args: WORKER_ARGS }],
-    ['an unreadable process', { state: 'stuck', pid: 4658 }, null]
-  ])('leaves %s alone', async (_, holder, info) => {
-    const host = fakeHost({ holder, info })
-    const result = await reapOrphanedIndexWorker(host.opts)
-    expect(result.reaped).toBe(false)
-    expect(host.signals).toEqual([])
+  it('signals nothing unless the holder is an orphaned index worker', async () => {
+    const rows = [
+      ['no lock file', null, null],
+      ['a dead holder', { state: 'dead', pid: 4658 }, { ppid: 1, uid: UID, args: WORKER_ARGS }],
+      ['this process', { state: 'running', pid: 100 }, { ppid: 1, uid: UID, args: WORKER_ARGS }],
+      ['a live daemon\'s worker', { state: 'running', pid: 4658 }, { ppid: 2505, uid: UID, args: WORKER_ARGS }],
+      ['a stdio MCP client that won the lock', { state: 'stuck', pid: 4658 }, { ppid: 1, uid: UID, args: '/opt/node/bin/node /opt/apple-tools-mcp/index.js' }],
+      ['another user\'s process', { state: 'stuck', pid: 4658 }, { ppid: 1, uid: 0, args: WORKER_ARGS }],
+      ['an unreadable process', { state: 'stuck', pid: 4658 }, null],
+      ['the daemon itself', { state: 'stuck', pid: 4658 }, { ppid: 1, uid: UID, args: '/opt/node/bin/node index.js --mode=indexer' }],
+      ['a look-alike flag', { state: 'stuck', pid: 4658 }, { ppid: 1, uid: UID, args: '/opt/node/bin/node x.js --indexer-workers --mode=indexer' }]
+    ]
+    for (const [name, holder, info] of rows) {
+      const host = fakeHost({ holder, info })
+      expect((await reapOrphanedIndexWorker(host.opts)).reaped, name).toBe(false)
+      expect(host.signals, name).toEqual([])
+    }
   })
-
   it('treats an unreadable lock as nothing to do', async () => {
     const host = fakeHost({ holder: null, info: null })
     host.opts.readHolder = () => { throw new Error('EACCES') }
