@@ -13,6 +13,14 @@ vi.mock('@huggingface/transformers', () => ({
   }
 }))
 
+const lance = vi.hoisted(() => ({ connects: [], Session: null }))
+
+vi.mock('@lancedb/lancedb', async (importOriginal) => {
+  const actual = await importOriginal()
+  lance.Session = actual.Session
+  return { ...actual, connect: (...args) => { lance.connects.push(args); return actual.connect(...args) } }
+})
+
 const saved = {}
 let tmp
 let indexer
@@ -77,6 +85,8 @@ describe('indexEmails passes (fake Mail folder)', () => {
     expect(s).toContain('Successfully indexed: 2')
     expect(s).toContain('Skipped - duplicate messageId: 1')
     expect(s).toContain('Discrepancy: 0')
+    expect(lance.connects.length).toBeGreaterThan(0)
+    for (const [, , session] of lance.connects) expect(session).toBeInstanceOf(lance.Session)
   })
 
   it('second pass skips the known copy before parsing and takes the early exit with no ID reads', async () => {
