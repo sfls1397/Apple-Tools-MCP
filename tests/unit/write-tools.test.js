@@ -577,8 +577,8 @@ describe('mail_send', () => {
     expect(loop).toContain('atmFh is atmBh then exit repeat')
   })
 
-  it('names the focused element after a failed focus proof, and still says nothing was sent', () => {
-    const seen = 'role=AXTextField at=-1,12 size=300x20 body_at=1,80 body_size=600x400'
+  it('names the focused element after a failed focus proof, never reading its numbers as error codes', () => {
+    const seen = 'role=AXTextField at=-1712,-600 size=300x20 body_at=-1743,-10004 body_size=600x400'
     throwAfterSeProbe(`private words\nATM_FOCUS_SEEN ${seen}\n187:208: execution error: ${BODY_FOCUS_UNPROVEN_SENTINEL} (-2700)`)
     const result = mailCompose({ to: ['a@example.com'], subject: 'Hi', body: 'Hello' })
     expect(result.message).toContain(`nothing was sent. Focused element: ${seen}.`)
