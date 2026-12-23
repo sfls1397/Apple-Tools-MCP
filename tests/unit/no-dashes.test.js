@@ -90,6 +90,19 @@ describe('send paths', () => {
     expect(result.message).toContain('Rewrote 2 dashes')
   })
 
+  it('runs no mail write while the reconciliation fence is held', () => {
+    expect(executeWriteToolLocally('mail_mark', { message_id: 'abc@example.com' }).ok).toBe(true)
+    const fence = path.join(appData.dir, 'mail-send-claims', '.reconciliation-fence.json')
+    fs.writeFileSync(fence, '{}')
+    osascript.mockClear()
+    try {
+      expect(executeWriteToolLocally('mail_mark', { message_id: 'abc@example.com' }).ok).toBe(false)
+      expect(osascript).not.toHaveBeenCalled()
+    } finally {
+      fs.rmSync(fence)
+    }
+  })
+
   it('leaves non-text tools alone', () => {
     const result = executeWriteToolLocally('calendar_add', { title: 'Lunch — Dad', start: 'x', dry_run: true })
     expect(result.message).not.toContain('Rewrote')

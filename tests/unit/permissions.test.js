@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import path from 'path'
 import {
   classifyGrantStatus,
   exitCodeForGrants,
@@ -151,8 +152,25 @@ describe('runPermissionsCommand', () => {
     expect(text).toContain(`Probing node binary: ${execPath}`)
     expect(text).toContain('Contacts = granted')
     expect(text).toContain('Messages = missing')
+    expect(text).toContain('[missing] Messages: Messages Automation denied')
     expect(text).toContain('INCOMPLETE')
     expect(text).not.toContain('WARN: Allow dialogs attach to process.execPath')
+    expect(text).toContain(`Run this from Terminal.app (short-lived CLI / MacBook host — no always-on indexer). Click Allow for the printed process.execPath (${execPath}).`)
+    expect(text).not.toContain('write-bridge / LaunchAgent')
+
+    lines.length = 0
+    const socket = path.join(process.env.HOME, '.apple-tools-mcp', 'writer.sock')
+    await runPermissionsCommand({
+      execPath,
+      argv: [execPath, '/Users/example/.local/node/bin/apple-tools-mcp', 'permissions'],
+      existsSync: (p) => p === socket,
+      realpathSync: (p) => p,
+      version: '2.0.10',
+      stdout: (line) => lines.push(line),
+      probes: { ...allGrantedProbes, Contacts: () => ({ ok: false, kind: 'tcc', message: 'Contacts denied' }) },
+      fdaProbe: () => ({ status: 'skipped', message: 'no FDA paths' })
+    })
+    expect(lines.join('\n')).toContain('This Mac has a Mini write-bridge / LaunchAgent.')
   })
   it('is idempotent when every surface is already granted', async () => {
     const lines = []

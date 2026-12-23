@@ -12,7 +12,8 @@ import {
   stripHtmlTags,
   toUnixMillis,
   unfoldRfc822Headers,
-  stripSubjectPrefixes
+  stripSubjectPrefixes,
+  safeMatch
 } from '../../lib/validators.js'
 
 const MAIL_DIR = '/Users/test/Library/Mail'
@@ -66,7 +67,7 @@ describe('validators', () => {
       expect(validateLanceDBId(id), id).toBeNull()
     }
     expect(validateMailboxName('Sent Messages_2024.old-1')).toBe('Sent Messages_2024.old-1')
-    for (const name of ['INBOX"', "INBOX'", 'INBOX; rm', 'INBOX\\', 'INBOX\nx', 'A'.repeat(101), '']) {
+    for (const name of ['INBOX"', "INBOX'", 'INBOX; rm', 'INBOX\\', 'INBOX\nx', 'A'.repeat(101), '', null]) {
       expect(validateMailboxName(name), name).toBeNull()
     }
   })
@@ -100,6 +101,7 @@ describe('validators', () => {
     expect(unfoldRfc822Headers('From: Jane Doe\n <jane@example.com>\nSubject: Hi\n\nLine1\n continued'))
       .toBe('From: Jane Doe <jane@example.com>\nSubject: Hi\n\nLine1\n continued')
     expect(unfoldRfc822Headers(null)).toBe('')
+    expect(safeMatch(unfoldRfc822Headers('Message-ID:\n <a@b.com>\n'), /^Message-ID:\s*(.+)$/im)[1]).toBe('<a@b.com>')
   })
 
   it('strips every Re and Fwd prefix from a subject', () => {

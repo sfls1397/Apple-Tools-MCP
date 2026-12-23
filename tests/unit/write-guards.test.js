@@ -60,11 +60,14 @@ describe('write guards', () => {
       .toEqual([true, true, true, false, false])
     expect(validateMessageId('<abc123@mail.example.com>')).toBe('abc123@mail.example.com')
     expect(validateMessageId('abc" & do shell script "whoami')).toBeNull()
+    expect(validateMessageId(undefined)).toBeNull()
     const rows = [
       [validateEventId, '7F3A9C21-1234-4A00-9B77-DEADBEEF0001', 'evt"; delete every event'],
       [validateContactId, 'ABCD1234-5678:ABPerson', 'id with space'],
       [validateChatGuid, 'iMessage;+;chat123456789', 'chat"evil'],
       [validateCalendarName, 'Work', 'Cal"injection'],
+      [validateCalendarName, 'Home', 'line\nbreak'],
+      [validateChatGuid, 'iMessage;-;+15551234567', 'chat\nbreak'],
       [validateLabel, 'mobile', 'work"; delete']
     ]
     for (const [validate, good, bad] of rows) {
@@ -86,6 +89,7 @@ describe('write guards', () => {
     const message = writeErrorMessage('mail_send', 'send mail to a@b.com', new Error(`Mail got an error: ${body} ${'y'.repeat(5000)}`), [body])
     expect(message).toContain('mail_send failed')
     expect(message).toContain('a@b.com')
+    expect(message).toContain('Mail got an error: [redacted]')
     expect(message).not.toContain('confidential contents')
     expect(message.length).toBeLessThan(500)
   })
