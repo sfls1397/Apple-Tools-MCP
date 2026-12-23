@@ -1,281 +1,119 @@
 
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, afterAll, vi } from 'vitest'
 import fs from 'fs'
+import os from 'os'
 import path from 'path'
 import { fileURLToPath } from 'url'
-import { isSearchBlockedByIndexing, cycleEndFlags, indexUnavailableMessage, indexQueryGate, BUILDING_INITIAL_INDEX_MESSAGE, INDEXING_NEW_DATA_MESSAGE, staleIndexNote, STALE_INDEX_FLOOR_MS } from '../../lib/indexGate.js'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
+import { indexQueryGate, indexUnavailableMessage, BUILDING_INITIAL_INDEX_MESSAGE, INDEXING_NEW_DATA_MESSAGE, staleIndexNote, STALE_INDEX_FLOOR_MS } from '../../lib/indexGate.js'
 
-const INDEX_BACKED_TOOLS = [
-  'mail_search',
-  'mail_recent',
-  'mail_date',
-  'mail_senders',
-  'mail_thread',
-  'messages_search',
-  'messages_recent',
-  'messages_conversation',
-  'calendar_search',
-  'smart_search',
-  'person_search'
-]
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 
-describe('isSearchBlockedByIndexing', () => {
-  it('blocks only while this process owns the lock and has not finished a cycle', () => {
-    expect(isSearchBlockedByIndexing(false, true)).toBe(true)
-  })
-
-  it('does not block after this process finishes indexing', () => {
-    expect(isSearchBlockedByIndexing(true, true)).toBe(false)
-    expect(isSearchBlockedByIndexing(true, false)).toBe(false)
-  })
-
-  it('treats lost lock as distinct from still indexing (A)', () => {
-    expect(isSearchBlockedByIndexing(false, false)).toBe(false)
-  })
-
-  it('allows search once the primary finished even if this process never indexed', () => {
-    expect(isSearchBlockedByIndexing(false, false)).toBe(false)
-  })
-})
-
-describe('multi-instance / lost-lock search gate (A)', () => {
-  function toolResponse({ sessionIndexComplete, ownsIndexLock, indexReady }) {
-    if (isSearchBlockedByIndexing(sessionIndexComplete, ownsIndexLock)) {
-      return 'still indexing'
-    }
-    if (!indexReady) {
-      return 'index not available'
-    }
-    return 'search results'
-  }
-
-  it('primary stays on still-indexing until its first cycle completes', () => {
-    const primary = { sessionIndexComplete: false, ownsIndexLock: true, indexReady: false }
-    expect(toolResponse(primary)).toBe('still indexing')
-    for (const tool of INDEX_BACKED_TOOLS) {
-      expect(toolResponse(primary), tool).toBe('still indexing')
-    }
-  })
-
-  it('secondary that lost the lock is not stuck on still-indexing forever', () => {
-    const secondary = { sessionIndexComplete: false, ownsIndexLock: false, indexReady: false }
-    expect(toolResponse(secondary)).toBe('index not available')
-  })
-
-  it('secondary can search once an index exists, even while primary still holds the lock', () => {
-    const secondary = { sessionIndexComplete: false, ownsIndexLock: false, indexReady: true }
-    expect(toolResponse(secondary)).toBe('search results')
-    for (const tool of INDEX_BACKED_TOOLS) {
-      expect(toolResponse(secondary), tool).toBe('search results')
-    }
-  })
-
-  it('secondary can search after the primary finishes and releases the lock', () => {
-    const primaryDone = { sessionIndexComplete: true, ownsIndexLock: false, indexReady: true }
-    const secondary = { sessionIndexComplete: false, ownsIndexLock: false, indexReady: true }
-    expect(toolResponse(primaryDone)).toBe('search results')
-    expect(toolResponse(secondary)).toBe('search results')
-  })
-
-  it('does not confuse lock loss with first-run indexing', () => {
-    const firstRunPrimary = { sessionIndexComplete: false, ownsIndexLock: true, indexReady: false }
-    const lostLockNoIndex = { sessionIndexComplete: false, ownsIndexLock: false, indexReady: false }
-    expect(toolResponse(firstRunPrimary)).toBe('still indexing')
-    expect(toolResponse(lostLockNoIndex)).not.toBe('still indexing')
-  })
-})
-
-describe('rebuild_index failure must unblock searches (B)', () => {
-  it('cycleEndFlags(false) clears the blocking flags', () => {
-    const flags = cycleEndFlags(false)
-    expect(flags.indexingInProgress).toBe(false)
-    expect(flags.sessionIndexComplete).toBe(true)
-    expect(flags.ownsIndexLock).toBe(false)
-    expect(flags.isFirstEverRun).toBeUndefined()
-    expect(isSearchBlockedByIndexing(flags.sessionIndexComplete, flags.ownsIndexLock)).toBe(false)
-  })
-
-  it('cycleEndFlags(true) also unblocks and clears first-run', () => {
-    const flags = cycleEndFlags(true)
-    expect(flags.indexingInProgress).toBe(false)
-    expect(flags.sessionIndexComplete).toBe(true)
-    expect(flags.ownsIndexLock).toBe(false)
-    expect(flags.isFirstEverRun).toBe(false)
-    expect(isSearchBlockedByIndexing(flags.sessionIndexComplete, flags.ownsIndexLock)).toBe(false)
-  })
-
-  it('simulates rebuild start then failed catch path', () => {
-    let sessionIndexComplete = true
-    let indexingInProgress = false
-    let ownsIndexLock = true
-
-    indexingInProgress = true
-    sessionIndexComplete = false
-    expect(isSearchBlockedByIndexing(sessionIndexComplete, ownsIndexLock)).toBe(true)
-
-    const flags = cycleEndFlags(false)
-    indexingInProgress = flags.indexingInProgress
-    sessionIndexComplete = flags.sessionIndexComplete
-    ownsIndexLock = flags.ownsIndexLock
-
-    expect(indexingInProgress).toBe(false)
-    expect(sessionIndexComplete).toBe(true)
-    expect(isSearchBlockedByIndexing(sessionIndexComplete, ownsIndexLock)).toBe(false)
-  })
-
-  it('success and failure both restore a searchable state', () => {
-    const afterFail = cycleEndFlags(false)
-    const afterOk = cycleEndFlags(true)
-    expect(isSearchBlockedByIndexing(afterFail.sessionIndexComplete, afterFail.ownsIndexLock)).toBe(false)
-    expect(isSearchBlockedByIndexing(afterOk.sessionIndexComplete, afterOk.ownsIndexLock)).toBe(false)
-  })
-})
-
-describe('index.js wiring', () => {
-  const indexSrc = fs.readFileSync(
-    path.join(path.dirname(fileURLToPath(import.meta.url)), '../../index.js'),
-    'utf8'
-  )
-
-  it('does not gate searches on raw sessionIndexComplete (lost-lock safe)', () => {
-    expect(indexSrc).toContain('stillIndexingMessage')
-    expect(indexSrc).toContain('indexQueryGate')
-    expect(indexSrc).toContain('requireIndex')
-    expect(indexSrc.match(/if \(!sessionIndexComplete\)/g)).toBeNull()
-  })
-
-  it('rebuild catch uses applyCycleEnd so a failed rebuild unblocks searches', () => {
-    expect(indexSrc).toContain('applyCycleEnd(true)')
-    expect(indexSrc).toContain('applyCycleEnd(false)')
-    expect(indexSrc).toMatch(/Index rebuild error:[\s\S]{0,80}applyCycleEnd\(false\)/)
-  })
-
-  it('lost-lock startup does not start background indexing', () => {
-    expect(indexSrc).toContain('Server will run without background indexing.')
-    expect(indexSrc).toMatch(
-      /Server will run without background indexing\.[\s\S]{0,400}ownsIndexLock = false[\s\S]{0,80}return;/
-    )
-  })
-
-  it('advertises package.json version, not a hardcoded literal', () => {
-    const pkg = JSON.parse(
-      fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../../package.json'), 'utf8')
-    )
-    expect(pkg.version).toMatch(/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/)
-    expect(indexSrc).not.toMatch(/version:\s*["']2\.0\.[0-9]["']/)
-    expect(indexSrc).toContain('PACKAGE_VERSION')
-    expect(indexSrc).toContain('new URL("./package.json", import.meta.url)')
-    expect(indexSrc).toContain('version: PACKAGE_VERSION')
-    expect(indexSrc).toContain('Apple Tools MCP server running (v${PACKAGE_VERSION})')
-  })
-
-  it('rebuild in-progress messages share the same wording', () => {
-    expect(indexSrc).toContain(
-      'Indexing is already in progress. Please wait for it to complete before starting a rebuild.'
-    )
-    expect(indexSrc).toContain(
-      'Indexing is already in progress in a different session. Please wait for it to complete before starting a rebuild.'
-    )
-    expect(indexSrc).not.toContain('Another indexing operation is already in progress')
-  })
-})
-
-describe('indexUnavailableMessage', () => {
-  it('uses the same not-available wording for every source', () => {
-    expect(indexUnavailableMessage('emails')).toBe('Email index not available. Please try again shortly.')
-    expect(indexUnavailableMessage('messages')).toBe('Messages index not available. Please try again shortly.')
-    expect(indexUnavailableMessage('calendar')).toBe('Calendar index not available. Please try again shortly.')
-    expect(indexUnavailableMessage()).toBe('Index not available. Please try again shortly.')
-  })
-
-  it('does not use still-indexing phrasing for a missing index', () => {
-    for (const type of ['emails', 'messages', 'calendar', undefined]) {
-      const msg = indexUnavailableMessage(type)
-      expect(msg).toContain('not available')
-      expect(msg).not.toMatch(/not ready/i)
-      expect(msg).not.toMatch(/wait for indexing to complete/i)
-      expect(msg).not.toMatch(/still indexing/i)
+describe('search gate while indexing', () => {
+  it('blocks only the process that holds the lock, until its first cycle ends', () => {
+    const rows = [
+      [{ sessionIndexComplete: false, ownsIndexLock: true, isFirstEverRun: true }, false, BUILDING_INITIAL_INDEX_MESSAGE],
+      [{ sessionIndexComplete: false, ownsIndexLock: true }, true, INDEXING_NEW_DATA_MESSAGE],
+      [{ sessionIndexComplete: true, ownsIndexLock: true }, true, null],
+      [{ sessionIndexComplete: false, ownsIndexLock: false, isFirstEverRun: true }, true, null],
+      [{ sessionIndexComplete: false, ownsIndexLock: false }, false, indexUnavailableMessage('messages')]
+    ]
+    for (const [state, indexReady, message] of rows) {
+      expect(indexQueryGate({ ...state, indexReady, type: 'messages' }), JSON.stringify(state)).toEqual({ ok: message === null, message })
     }
   })
 })
 
-describe('indexQueryGate', () => {
-  it('lost-lock + ready index is ok even if this process never indexed and isFirstEverRun is stale', () => {
-    const gate = indexQueryGate({
-      sessionIndexComplete: false,
-      ownsIndexLock: false,
-      indexReady: true,
-      type: 'emails',
-      isFirstEverRun: true
+describe('MCP server that does not hold the indexer lock, with no index and no calendar', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'atm-gate-'))
+  let client
+
+  afterAll(async () => {
+    await client?.close()
+    fs.rmSync(home, { recursive: true, force: true })
+  })
+
+  it('answers with a stale-index note and unavailable messages, and fails calendar reads', async () => {
+    const appDir = path.join(home, '.apple-tools-mcp')
+    fs.mkdirSync(appDir)
+    fs.writeFileSync(path.join(appDir, 'indexer.lock'), `${process.pid}:${Date.now()}`)
+    fs.writeFileSync(path.join(appDir, 'index-meta.json'), JSON.stringify({ lastIndexPassTime: Date.now() - 3 * 3600 * 1000 }))
+    client = new Client({ name: 'gate-test', version: '1.0.0' })
+    await client.connect(new StdioClientTransport({
+      command: process.execPath,
+      args: [path.join(root, 'index.js')],
+      env: { PATH: process.env.PATH, HOME: home }
+    }))
+    expect(client.getServerVersion().version).toBe(JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version)
+
+    const searches = {
+      Email: { mail_search: { query: 'x' }, mail_recent: {}, mail_date: { date: 'today' }, mail_senders: {}, mail_thread: { file_path: '/x.emlx' } },
+      Messages: { messages_search: { query: 'x' }, messages_recent: {}, messages_conversation: { contact: 'x' } },
+      Calendar: { calendar_search: { query: 'x' } }
+    }
+    for (const [name, args] of Object.entries({ smart_search: { query: 'x' }, person_search: { name: 'x' } })) {
+      const { content } = await client.callTool({ name, arguments: args })
+      expect(content[0].text, name).toMatch(/^Note: the search index last finished a refresh 3 h ago/)
+    }
+    for (const [source, tools] of Object.entries(searches)) {
+      for (const [name, args] of Object.entries(tools)) {
+        const { content } = await client.callTool({ name, arguments: args })
+        expect(content[0].text, name).toMatch(/^Note: the search index last finished a refresh 3 h ago/)
+        expect(content[0].text, name).toContain(`The indexer (PID ${process.pid}) is running`)
+        expect(content[0].text, name).toContain(`\n\n${source} index not available.`)
+      }
+    }
+
+    fs.writeFileSync(path.join(appDir, 'index-meta.json'), JSON.stringify({ lastSkippedIndexPassTime: Date.now() }))
+    const never = await client.callTool({ name: 'mail_recent', arguments: {} })
+    expect(never.content[0].text).toMatch(/^Note: the search index has never/)
+
+    for (const name of ['calendar_date', 'calendar_free_time', 'calendar_upcoming']) {
+      const reply = await client.callTool({ name, arguments: { date: 'today' } })
+      expect(reply.isError, name).toBe(true)
+    }
+  }, 60000)
+})
+
+describe('MCP server whose rebuild_index throws', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'atm-rebuild-'))
+  let client
+
+  afterAll(async () => {
+    await client?.close()
+    fs.rmSync(home, { recursive: true, force: true })
+  })
+
+  it('ends the cycle, so a later rebuild is not refused as still in progress', async () => {
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [path.join(root, 'index.js')],
+      env: { PATH: process.env.PATH, HOME: home },
+      stderr: 'pipe'
     })
-    expect(gate.ok).toBe(true)
-    expect(gate.message).toBeNull()
-  })
+    let log = ''
+    transport.stderr.on('data', (chunk) => { log += chunk })
+    client = new Client({ name: 'rebuild-test', version: '1.0.0' })
+    await client.connect(transport)
+    await vi.waitFor(() => expect(log).toContain('Indexing complete.'), { timeout: 30000 })
 
-  it('does not return building-initial-index for a lost-lock reader', () => {
-    const gate = indexQueryGate({
-      sessionIndexComplete: false,
-      ownsIndexLock: false,
-      indexReady: true,
-      type: 'emails',
-      isFirstEverRun: true
-    })
-    expect(gate.message).not.toBe(BUILDING_INITIAL_INDEX_MESSAGE)
-    expect(gate.message).not.toBe(INDEXING_NEW_DATA_MESSAGE)
-    expect(String(gate.message || '')).not.toMatch(/building initial index/i)
-  })
-
-  it('refuses a missing index with the unavailable message, not empty results', () => {
-    const gate = indexQueryGate({
-      sessionIndexComplete: false,
-      ownsIndexLock: false,
-      indexReady: false,
-      type: 'messages'
-    })
-    expect(gate.ok).toBe(false)
-    expect(gate.message).toBe(indexUnavailableMessage('messages'))
-  })
-
-  it('owner still blocked until its own cycle finishes', () => {
-    const gate = indexQueryGate({
-      sessionIndexComplete: false,
-      ownsIndexLock: true,
-      indexReady: true,
-      type: 'emails',
-      isFirstEverRun: true
-    })
-    expect(gate.ok).toBe(false)
-    expect(gate.message).toBe(BUILDING_INITIAL_INDEX_MESSAGE)
-  })
-})
-
-describe('search.js and indexer.js use the shared unavailable message', () => {
-  const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '../..')
-  const searchSrc = fs.readFileSync(path.join(root, 'search.js'), 'utf8')
-  const indexerSrc = fs.readFileSync(path.join(root, 'indexer.js'), 'utf8')
-
-  it('does not leave leftover index-not-ready still-indexing copy', () => {
-    expect(searchSrc).not.toMatch(/index not ready/i)
-    expect(searchSrc).not.toMatch(/wait for indexing to complete/i)
-    expect(indexerSrc).not.toMatch(/Email index not ready/)
-    expect(searchSrc).toContain('indexUnavailableMessage')
-    expect(indexerSrc).toContain('indexUnavailableMessage')
-  })
+    const rebuild = () => client.callTool({ name: 'rebuild_index', arguments: { sources: true } })
+    await rebuild()
+    await vi.waitFor(() => expect(log).toContain('Index rebuild error:'), { timeout: 30000 })
+    expect((await rebuild()).content[0].text).not.toContain('already in progress')
+  }, 60000)
 })
 
 describe('staleIndexNote (index-backed replies say when the shared index stopped refreshing)', () => {
   const now = Date.UTC(2026, 10, 13, 18, 0, 0)
   const FIVE_MIN = 5 * 60 * 1000
 
-  it('says nothing while the last pass is within three intervals or the 15 minute floor', () => {
-    expect(staleIndexNote({ lastPassTime: now - 14 * 60 * 1000, now, intervalMs: FIVE_MIN })).toBe(null)
-    expect(staleIndexNote({ lastPassTime: now - STALE_INDEX_FLOOR_MS, now, intervalMs: 15 * 1000 })).toBe(null)
-    expect(staleIndexNote({ lastPassTime: now - 50 * 60 * 1000, now, intervalMs: 20 * 60 * 1000 })).toBe(null)
-  })
-
   it('with no finished pass, says the index never refreshed only after a pass skipped every source', () => {
-    for (const skipped of [undefined, null, 0, -1, Number.NaN]) {
-      expect(staleIndexNote({ lastPassTime: null, lastSkippedPassTime: skipped, now, intervalMs: FIVE_MIN })).toBe(null)
+    for (const lastPassTime of [null, undefined, 0, NaN]) {
+      for (const lastSkippedPassTime of [undefined, null, 0, -1, NaN]) {
+        expect(staleIndexNote({ lastPassTime, lastSkippedPassTime, now, intervalMs: FIVE_MIN })).toBe(null)
+      }
     }
     let reads = 0
     const note = staleIndexNote({
@@ -294,19 +132,18 @@ describe('staleIndexNote (index-backed replies say when the shared index stopped
     expect(staleIndexNote({ lastPassTime: now - 60 * 1000, lastSkippedPassTime: now, now, intervalMs: FIVE_MIN })).toBe(null)
   })
 
-  it('says nothing when no pass time is known (first run after an upgrade)', () => {
-    for (const t of [null, undefined, 0, NaN]) {
-      expect(staleIndexNote({ lastPassTime: t, now, intervalMs: FIVE_MIN })).toBe(null)
-    }
-  })
+  it('speaks up only past three intervals and 15 minutes, with the age and time', () => {
+    const note = (age, intervalMs = FIVE_MIN) => staleIndexNote({ lastPassTime: now - age, now, intervalMs })
+    expect(note(14 * 60 * 1000)).toBe(null)
+    expect(note(STALE_INDEX_FLOOR_MS, 15 * 1000)).toBe(null)
+    expect(note(50 * 60 * 1000, 20 * 60 * 1000)).toBe(null)
 
-  it('notes the age and the time once the index is older than the limit', () => {
-    const note = staleIndexNote({ lastPassTime: now - (2 * 60 + 10) * 60 * 1000, now, intervalMs: FIVE_MIN })
-    expect(note).toContain('2 h 10 min ago')
-    expect(note).toContain('2026-11-13T15:50:00.000Z')
-    expect(note).toMatch(/indexer daemon/)
-    expect(staleIndexNote({ lastPassTime: now - 16 * 60 * 1000, now, intervalMs: FIVE_MIN })).toContain('16 min ago')
-    expect(staleIndexNote({ lastPassTime: now - 3 * 24 * 3600 * 1000, now, intervalMs: FIVE_MIN })).toContain('3 days ago')
+    const stale = note((2 * 60 + 10) * 60 * 1000)
+    expect(stale).toContain('2 h 10 min ago')
+    expect(stale).toContain('2026-11-13T15:50:00.000Z')
+    expect(stale).toMatch(/indexer daemon/)
+    expect(note(16 * 60 * 1000)).toContain('16 min ago')
+    expect(note(3 * 24 * 3600 * 1000)).toContain('3 days ago')
   })
 
   it('words the cause by who holds indexer.lock, and reads it only once stale', () => {
@@ -330,26 +167,5 @@ describe('staleIndexNote (index-backed replies say when the shared index stopped
     const throws = staleIndexNote({ lastPassTime: stale, now, intervalMs: FIVE_MIN, readHolder: () => { throw new Error('EACCES') } })
     expect(throws).toMatch(/may be down\.$/)
     expect(reads).toBe(4)
-  })
-})
-
-describe('index.js adds the stale note to every index-backed tool reply', () => {
-  const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '../..')
-  const src = fs.readFileSync(path.join(root, 'index.js'), 'utf8')
-  const indexerSrc = fs.readFileSync(path.join(root, 'indexer.js'), 'utf8')
-
-  it('lists the same index-backed tools this file gates', () => {
-    const block = src.slice(src.indexOf('const INDEX_BACKED_TOOLS = new Set(['), src.indexOf(']);', src.indexOf('const INDEX_BACKED_TOOLS')))
-    const listed = [...block.matchAll(/"([a-z_]+)"/g)].map(m => m[1]).sort()
-    expect(listed).toEqual([...INDEX_BACKED_TOOLS].sort())
-  })
-
-  it('wraps the tool result and records each finished pass', () => {
-    expect(src).toContain('text: withStaleIndexNote(name, result)')
-    expect(src).toContain('readHolder: () => readIndexerLockHolder({ lockFile: LOCK_FILE })')
-    expect(indexerSrc).toMatch(/if \(isFullIndexPass\(sources, results\.errors\)\)/)
-    expect(indexerSrc).toMatch(/saveIndexMeta\(\{ \.\.\.meta, lastIndexPassTime: Date\.now\(\) \}\)/)
-    expect(indexerSrc).toMatch(/saveIndexMeta\(\{ \.\.\.loadIndexMeta\(\), lastSkippedIndexPassTime: Date\.now\(\) \}\)/)
-    expect(src).toContain('lastSkippedPassTime: getLastSkippedIndexPassTime()')
   })
 })

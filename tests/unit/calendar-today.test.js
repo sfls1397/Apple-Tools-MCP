@@ -5,10 +5,10 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 
-const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..', '..')
 const MAC_EPOCH = 978307200
-const mac = (y, mo, d, h = 0, mi = 0, s = 0) => Date.UTC(y, mo - 1, d, h + 6, mi, s) / 1000 - MAC_EPOCH
+const mac = (y, mo, d, h = 0, mi = 0, s = 0) => new Date(y, mo - 1, d, h, mi, s).getTime() / 1000 - MAC_EPOCH
 const BRIEF_TIME = new Date(Date.UTC(2026, 10, 12, 13, 0, 0))
+const EVENING = new Date(Date.UTC(2026, 10, 13, 3, 30))
 
 const SCHEMA = `
 CREATE TABLE Calendar (ROWID INTEGER PRIMARY KEY, title TEXT);
@@ -17,31 +17,53 @@ CREATE TABLE CalendarItem (ROWID INTEGER PRIMARY KEY, summary TEXT, location_id 
   end_date REAL, all_day INTEGER, calendar_id INTEGER, has_recurrences INTEGER, unique_identifier TEXT);
 CREATE TABLE OccurrenceCache (day REAL, event_id INTEGER, calendar_id INTEGER, store_id INTEGER, occurrence_date REAL,
   occurrence_start_date REAL, occurrence_end_date REAL, latest_possible_alarm REAL, earliest_possible_alarm REAL, next_reminder_date REAL);
-INSERT INTO Calendar VALUES (1, 'Calendar'), (2, 'US Holidays');
+INSERT INTO Calendar VALUES (1, 'Calendar'), (2, 'US Holidays'), (3, 'Found in Mail'), (4, 'Night');
 `
 
+const item = (id, title, start, end, { tz = 'America/Chicago', allDay = 0, cal = 1, rec = 0 } = {}) =>
+  `INSERT INTO CalendarItem VALUES (${id}, ${title === null ? 'NULL' : `'${title}'`}, NULL, ${start}, '${tz}', ${end}, ${allDay}, ${cal}, ${rec}, 'uid-${id}');`
+const occurrence = (day, id, start, end) =>
+  `INSERT INTO OccurrenceCache (day, event_id, calendar_id, store_id, occurrence_date, occurrence_end_date) VALUES (${day}, ${id}, 1, 1, ${start}, ${end});`
+
 function nov12Sql() {
-  const items = [
-    [1, 'Take NAD+', mac(2026, 10, 21), '_float', mac(2026, 10, 21, 23, 59, 59), 1, 1, 1],
-    [2, 'Dinner', mac(2026, 11, 12, 18, 30), 'America/Chicago', mac(2026, 11, 12, 19, 30), 0, 1, 0],
-    [3, 'Phone call', mac(2026, 11, 12, 20), 'America/Chicago', mac(2026, 11, 12, 21), 0, 1, 0],
-    [4, 'Veterans Day', mac(2026, 11, 11), '_float', mac(2026, 11, 11, 23, 59, 59), 1, 2, 1],
-    [5, 'Book club', mac(2026, 11, 13, 20), 'America/Chicago', mac(2026, 11, 13, 21), 0, 1, 1],
-  ]
-  const occurrences = [
-    [mac(2026, 10, 21), 1, mac(2026, 10, 21), mac(2026, 10, 21, 23, 59, 59)],
-    [mac(2026, 11, 11), 4, mac(2026, 11, 11), mac(2026, 11, 11, 23, 59, 59)],
-    [mac(2026, 11, 12), 1, mac(2026, 11, 12), mac(2026, 11, 12, 23, 59, 59)],
-    [mac(2026, 11, 12), 2, mac(2026, 11, 12, 18, 30), mac(2026, 11, 12, 19, 30)],
-    [mac(2026, 11, 12), 3, mac(2026, 11, 12, 20), mac(2026, 11, 12, 21)],
-    [mac(2026, 11, 13), 5, mac(2026, 11, 13, 20), mac(2026, 11, 13, 21)],
-    [mac(2026, 11, 16), 1, mac(2026, 11, 16), mac(2026, 11, 16, 23, 59, 59)],
-  ]
-  return SCHEMA +
-    items.map(([id, title, start, tz, end, allDay, cal, rec]) =>
-      `INSERT INTO CalendarItem VALUES (${id}, '${title}', NULL, ${start}, '${tz}', ${end}, ${allDay}, ${cal}, ${rec}, 'uid-${id}');`).join('\n') +
-    occurrences.map(([day, id, start, end]) =>
-      `INSERT INTO OccurrenceCache (day, event_id, calendar_id, store_id, occurrence_date, occurrence_end_date) VALUES (${day}, ${id}, 1, 1, ${start}, ${end});`).join('\n')
+  const allDay = { tz: '_float', allDay: 1 }
+  return SCHEMA + [
+    item(1, 'Take NAD+', mac(2026, 10, 21), mac(2026, 10, 21, 23, 59, 59), { ...allDay, rec: 1 }),
+    item(2, 'Dinner', mac(2026, 11, 12, 18, 30), mac(2026, 11, 12, 19, 30)),
+    item(3, 'Phone call', mac(2026, 11, 12, 20), mac(2026, 11, 12, 21)),
+    item(4, 'Veterans Day', mac(2026, 11, 11), mac(2026, 11, 11, 23, 59, 59), { ...allDay, cal: 2, rec: 1 }),
+    item(5, 'Book club', mac(2026, 11, 13, 20), mac(2026, 11, 13, 21), { rec: 1 }),
+    occurrence(mac(2026, 10, 21), 1, mac(2026, 10, 21), mac(2026, 10, 21, 23, 59, 59)),
+    occurrence(mac(2026, 11, 11), 4, mac(2026, 11, 11), mac(2026, 11, 11, 23, 59, 59)),
+    occurrence(mac(2026, 11, 12), 1, mac(2026, 11, 12), mac(2026, 11, 12, 23, 59, 59)),
+    occurrence(mac(2026, 11, 12), 2, mac(2026, 11, 12, 18, 30), mac(2026, 11, 12, 19, 30)),
+    occurrence(mac(2026, 11, 12), 3, mac(2026, 11, 12, 20), mac(2026, 11, 12, 21)),
+    occurrence(mac(2026, 11, 13), 5, mac(2026, 11, 13, 20), mac(2026, 11, 13, 21)),
+    occurrence(mac(2026, 11, 16), 1, mac(2026, 11, 16), mac(2026, 11, 16, 23, 59, 59)),
+  ].join('\n')
+}
+
+function overlapSql() {
+  const allDay = { tz: '_float', allDay: 1 }
+  const rows = []
+  const add = (id, title, start, end, days, options) => {
+    rows.push(item(id, title, start, end, options))
+    for (const [y, mo, d] of days) rows.push(occurrence(mac(y, mo, d), id, start, end))
+  }
+  const aug2 = [[2026, 8, 2]]
+  add(1, 'Late show', mac(2026, 8, 2, 20), mac(2026, 8, 2, 21), aug2, { rec: 1 })
+  add(2, 'Festival', mac(2026, 8, 1, 10), mac(2026, 8, 3, 18), [[2026, 8, 1], [2026, 8, 2], [2026, 8, 3]])
+  add(3, 'Early call', mac(2026, 8, 2, 7), mac(2026, 8, 2, 8), aug2)
+  add(4, 'Suggested thing', mac(2026, 8, 2, 9), mac(2026, 8, 2, 10), aug2, { cal: 3 })
+  add(5, '', mac(2026, 8, 2, 11), mac(2026, 8, 2, 12), aug2)
+  add(6, null, mac(2026, 8, 2, 13), mac(2026, 8, 2, 14), aug2)
+  add(7, 'Night shift', mac(2026, 9, 1, 23), mac(2026, 9, 2, 1), [[2026, 9, 1]], { cal: 4 })
+  add(8, 'Night off', mac(2026, 9, 2), mac(2026, 9, 2, 23, 59, 59), [[2026, 9, 2]], { ...allDay, cal: 4 })
+  add(9, 'Trip', mac(2026, 8, 22), mac(2026, 8, 23, 23, 59, 59), [[2026, 8, 22], [2026, 8, 23]], allDay)
+  add(10, 'Spring break', mac(2026, 3, 7), mac(2026, 3, 9, 23, 59, 59), [[2026, 3, 7], [2026, 3, 8], [2026, 3, 9]], allDay)
+  add(11, 'Daily pill', mac(2026, 3, 1), mac(2026, 3, 1, 23, 59, 59), [], { ...allDay, rec: 1 })
+  rows.push(occurrence(mac(2026, 3, 8), 11, mac(2026, 3, 8), mac(2026, 3, 8, 23, 59, 59)))
+  return SCHEMA + rows.join('\n')
 }
 
 let home, calendarDir, calendarDb, savedHome, savedTz, indexer, search
@@ -79,50 +101,33 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-describe('calendar_upcoming keeps every event on the current day (Nov 12 2026 shape)', () => {
-  it('at 7:00 AM lists the all-day NAD+ and both evening one-offs first, before tomorrow', () => {
+function at(time) {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(time)
+}
+
+describe('calendar reads', () => {
+  it('calendar_upcoming keeps every event on the current day, morning and evening', () => {
     writeDb(nov12Sql())
-    vi.useFakeTimers({ toFake: ['Date'] })
-    vi.setSystemTime(BRIEF_TIME)
+    at(BRIEF_TIME)
     const result = indexer.getUpcomingEvents(10)
     expect(result.error).toBeUndefined()
     const titles = result.events.map((e) => e.title)
-    expect(titles.slice(0, 3)).toEqual(['Take NAD+', 'Dinner', 'Phone call'])
     expect(titles).toEqual(['Take NAD+', 'Dinner', 'Phone call', 'Book club', 'Take NAD+'])
-    expect(result.events[0].start).toBe('2026-11-12 00:00:00')
+    expect(result.events.slice(0, 3).map((e) => e.start)).toEqual(['2026-11-12 00:00:00', '2026-11-12 18:30:00', '2026-11-12 20:00:00'])
     expect(result.events[0].isAllDay).toBe(1)
-    expect(result.events[1].start).toBe('2026-11-12 18:30:00')
-    expect(result.events[2].start).toBe('2026-11-12 20:00:00')
-    expect(titles).not.toContain('Veterans Day')
     const text = search.formatUpcomingEventsResults(result)
     expect(text.indexOf('Take NAD+')).toBeLessThan(text.indexOf('Book club'))
+
+    at(EVENING)
+    expect(indexer.getUpcomingEvents(3).events.map((e) => e.title)).toEqual(['Take NAD+', 'Dinner', 'Phone call'])
   })
 
-  it('still lists all of today at 9:30 PM, after the evening events ended', () => {
-    writeDb(nov12Sql())
-    vi.useFakeTimers({ toFake: ['Date'] })
-    vi.setSystemTime(new Date(Date.UTC(2026, 10, 13, 3, 30)))
-    const titles = indexer.getUpcomingEvents(3).events.map((e) => e.title)
-    expect(titles).toEqual(['Take NAD+', 'Dinner', 'Phone call'])
-  })
-
-  it('bounds the query by local midnight, not by now', () => {
-    const sql = indexer.buildUpcomingEventsQuery(mac(2026, 11, 12), 11)
-    expect(sql).toContain(`oc.day >= ${mac(2026, 11, 12)}`)
-    expect(sql).toMatch(/ORDER BY sort_day ASC, ci\.all_day DESC/)
-  })
-})
-
-const RECURRENCE = `
-CREATE TABLE Recurrence (ROWID INTEGER PRIMARY KEY, owner_id INTEGER);
-INSERT INTO Recurrence VALUES (1, 1), (2, 4), (3, 5);
-`
-
-describe('calendar_recurring counts today\'s occurrence (same shape as the calendar_upcoming bug)', () => {
-  it('at 7:00 AM the NAD+ series is next on today, not Nov 16', () => {
-    writeDb(nov12Sql() + RECURRENCE)
-    vi.useFakeTimers({ toFake: ['Date'] })
-    vi.setSystemTime(BRIEF_TIME)
+  it('calendar_recurring counts today\'s occurrence, morning and evening', () => {
+    writeDb(nov12Sql() + `
+      CREATE TABLE Recurrence (ROWID INTEGER PRIMARY KEY, owner_id INTEGER);
+      INSERT INTO Recurrence VALUES (1, 1), (2, 4), (3, 5);`)
+    at(BRIEF_TIME)
     const result = indexer.getRecurringEvents(10)
     expect(result.error).toBeUndefined()
     expect(result.events.map((e) => e.title)).toEqual(['Take NAD+', 'Book club'])
@@ -130,70 +135,57 @@ describe('calendar_recurring counts today\'s occurrence (same shape as the calen
     expect(result.events[0].occurrenceCount).toBe(2)
     expect(result.events[1].start).toBe('2026-11-13 20:00:00')
     expect(search.formatRecurringEventsResults(result)).toContain('Next: 2026-11-12 00:00:00')
+
+    at(EVENING)
+    expect(indexer.getRecurringEvents(10).events.find((e) => e.title === 'Take NAD+').start).toBe('2026-11-12 00:00:00')
   })
 
-  it('still counts today at 9:30 PM', () => {
-    writeDb(nov12Sql() + RECURRENCE)
-    vi.useFakeTimers({ toFake: ['Date'] })
-    vi.setSystemTime(new Date(Date.UTC(2026, 10, 13, 3, 30)))
-    const nad = indexer.getRecurringEvents(10).events.find((e) => e.title === 'Take NAD+')
-    expect(nad.start).toBe('2026-11-12 00:00:00')
+  it('calendar_date lists each event touching the day once, in start order, and leaves no copy behind', async () => {
+    writeDb(overlapSql())
+    const day = async (date) => (await search.getCalendarDateResults(date)).results
+    const titles = async (date) => (await day(date)).map((e) => e.title)
+
+    expect(await titles('2026-08-02')).toEqual(['Festival', 'Early call', 'Late show'])
+    expect(await titles('2026-09-02')).toEqual(['Night shift', 'Night off'])
+    const [trip] = await day('2026-08-23')
+    expect([trip.title, trip.startTimestamp]).toEqual(['Trip', new Date(2026, 7, 22).getTime()])
+    const [springBreak] = await day('2026-03-09')
+    expect([springBreak.title, springBreak.startTimestamp]).toEqual(['Spring break', new Date(2026, 2, 7).getTime()])
+    const pill = (await day('2026-03-08')).find((e) => e.title === 'Daily pill')
+    expect(pill.startTimestamp).toBe(new Date(2026, 2, 8).getTime())
+    expect(await titles('2026-11-14')).toEqual([])
+
+    expect(fs.readdirSync('/tmp').filter((f) => f.startsWith(`${indexer.CALENDAR_TMP_PREFIX}${process.pid}-`))).toEqual([])
   })
 
-  it('bounds the query by local midnight, not by now', () => {
-    const sql = indexer.buildRecurringEventsQuery(mac(2026, 11, 12), 11)
-    expect(sql).toContain(`oc.day >= ${mac(2026, 11, 12)}`)
-    expect(sql).toContain('LIMIT 11')
+  it('calendar_free_time blocks only the part of an overnight event inside the day, and no all-day event', async () => {
+    writeDb(overlapSql())
+    const slots = async (date) => {
+      const free = await search.calculateFreeTime(date, { startHour: 0, endHour: 24, calendarName: 'Night' })
+      expect(free.success).toBe(true)
+      return free.freeSlots.map((s) => [s.start, s.duration])
+    }
+    expect(await slots('2026-09-01')).toEqual([['12:00 AM', 23 * 60]])
+    expect(await slots('2026-09-02')).toEqual([['1:00 AM', 23 * 60]])
   })
-})
 
-describe('calendar_date for Nov 12 2026', () => {
-  it('returns the recurring all-day NAD+ and both one-offs', async () => {
-    writeDb(nov12Sql())
-    const result = await search.getCalendarDateResults('2026-11-12')
-    expect(result.success).toBe(true)
-    expect(result.results.map((r) => r.title)).toEqual(['Take NAD+', 'Dinner', 'Phone call'])
-    expect(result.results[0].isAllDay).toBe(true)
-  })
-})
-
-describe('a calendar that cannot be read is an error, never an empty day', () => {
-  const cases = {
-    'no database': null,
-    'a database with an empty OccurrenceCache': SCHEMA,
-    'a database with no OccurrenceCache table': 'CREATE TABLE Calendar (ROWID INTEGER PRIMARY KEY, title TEXT);',
-  }
-  for (const [name, sql] of Object.entries(cases)) {
-    it(`${name}: calendar_date, calendar_free_time and calendar_upcoming fail`, async () => {
+  it('a calendar that cannot be read is an error, never an empty day', async () => {
+    const unreadable = {
+      'no database': null,
+      'a database with an empty OccurrenceCache': SCHEMA,
+      'a database with no OccurrenceCache table': 'CREATE TABLE Calendar (ROWID INTEGER PRIMARY KEY, title TEXT);',
+    }
+    for (const [name, sql] of Object.entries(unreadable)) {
       writeDb(sql)
       const date = await search.getCalendarDateResults('2026-11-12')
-      expect(date.success).toBe(false)
-      expect(() => search.requireCalendarRead(date)).toThrow(/calendar/i)
+      expect(date.success, name).toBe(false)
+      expect(() => search.requireCalendarRead(date), name).toThrow(/calendar/i)
       const free = await search.calculateFreeTime('2026-11-12')
-      expect(free.success).toBe(false)
-      expect(() => search.requireCalendarRead(free)).toThrow()
+      expect(free.success, name).toBe(false)
+      expect(() => search.requireCalendarRead(free), name).toThrow()
       const upcoming = indexer.getUpcomingEvents(5)
-      expect(upcoming.error).toBeTruthy()
-      expect(() => search.requireCalendarRead(upcoming)).toThrow(/upcoming/i)
-    })
-  }
-
-  it('a day with no events is still a successful read', async () => {
-    writeDb(nov12Sql())
-    const result = await search.getCalendarDateResults('2026-11-14')
-    expect(result.success).toBe(true)
-    expect(result.results).toEqual([])
-    expect(search.requireCalendarRead(result)).toBe(result)
-  })
-
-  it('the MCP dispatcher turns each failed calendar read into isError', () => {
-    const src = fs.readFileSync(path.join(root, 'index.js'), 'utf8')
-    for (const call of [
-      'formatCalendarResults(requireCalendarRead(await getCalendarDateResults(',
-      'formatFreeTimeResults(requireCalendarRead(await calculateFreeTime(',
-      'formatUpcomingEventsResults(requireCalendarRead(getUpcomingEvents(',
-    ]) {
-      expect(src).toContain(call)
+      expect(upcoming.error, name).toBeTruthy()
+      expect(() => search.requireCalendarRead(upcoming), name).toThrow(/upcoming/i)
     }
   })
 })

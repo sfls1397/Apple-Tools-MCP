@@ -110,7 +110,7 @@ Reads and writes hit different gates and must not be conflated. Contacts and Cal
 - **Coverage**: `npm run test:coverage`
 - **Indexing tests**: `npm run test:idx`
 - **Security tests**: `npm run test:security`
-- **Performance tests**: `npm run perf` (also `perf:quick`, `perf:embedding`, `perf:stress`, `perf:search`, `perf:lancedb`, etc.)
+- **Performance tests**: `npm run perf` (also `perf:quick`, `perf:stress`, `perf:search`, etc.)
 - **Rebuild index**: `npm run build-index` (indexes all email history by default; set `APPLE_TOOLS_INDEX_DAYS_BACK=30` to cap the lookback window)
 - **Audit index**: `npm run audit`
 - **Try a change like a user**: `scripts/try-apple-tools <checkout> --scenario all --compare` (real server over stdio, made up data, live stores fenced off; `docs/shared-test-tool.md`). Never try a changed server by hand on the real home.
