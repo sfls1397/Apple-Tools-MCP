@@ -62,6 +62,7 @@ describe('validators', () => {
   it('keeps quotes and operators out of SQL, LanceDB ids and mailbox names', () => {
     expect(escapeSQL("1' OR '1'='1 a\\b")).toBe("1'' OR ''1''=''1 a\\\\b")
     expect(escapeSQL(null)).toBe('')
+    expect([escapeAppleScript(7), escapeSQL(7), validateMailboxName(7)]).toEqual(['', '', null])
     expect(validateLanceDBId('email-123:456, 7.eml')).toBe('email-123:456, 7.eml')
     for (const id of ['id"x', "id'x", 'id;x', 'A'.repeat(501), '', null]) {
       expect(validateLanceDBId(id), id).toBeNull()

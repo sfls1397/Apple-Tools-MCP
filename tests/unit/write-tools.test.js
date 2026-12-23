@@ -191,6 +191,7 @@ describe('mail_send', () => {
     expect(script).toContain('address:"peter@example.com"')
     expect(script).toContain('atmFillMailBody("All good", "All good", "Status", newMessage, true)')
     expect(script).toContain('send newMessage')
+    expect(script).toContain('set the clipboard to bodyText\n')
     expect(osascript.mock.calls.find(([s]) => s === script)[1]).toMatchObject({ timeout: MAIL_COMPOSE_TIMEOUT_MS })
     const verify = firstVerifyScript()
     expect(verify).toContain('subj is "Status"')
@@ -199,6 +200,11 @@ describe('mail_send', () => {
     osascript.mockClear()
     mailCompose({ to: ['peter@example.com'], body: 'Hello' }, { draft: true })
     expect(firstScript()).toContain('atmFillMailBody("Hello", "Hello", "New Message", newMessage, true)')
+
+    osascript.mockClear()
+    const long = 'Network alerts now arrive by email, one copy of each, from the home router'
+    mailCompose({ to: ['peter@example.com'], subject: long, body: 'Hello' })
+    expect(firstScript()).toContain(`atmFillMailBody("Hello", "Hello", "${long.slice(0, MAIL_COMPOSE_TITLE_MARKER_MAX)}", newMessage, true)`)
   })
 
   it('proves focus is in the body before pasting, and deletes the draft rather than send a misfilled one', () => {
@@ -217,6 +223,7 @@ describe('mail_send', () => {
     inOrder(handler, 'on atmFillMailBody',
       'my atmStopScreenSaver()',
       'set frontmost to true',
+      'if (count of (every window)) > 0 then exit repeat',
       'my atmStopScreenSaver()',
       `if atmCount > ${MAIL_COMPOSE_TOP_UI_MAX} then set atmCount to ${MAIL_COMPOSE_TOP_UI_MAX}`,
       'entire contents of atmWin',
@@ -243,9 +250,10 @@ describe('mail_send', () => {
     const reply = buildReplyScript({ messageId: 'abc@example.com', body: 'Thanks', replyAll: false, sendNow: true })
     const forward = buildForwardScript({ messageId: 'abc@example.com', to: ['a@example.com'], body: 'FYI', sendNow: true })
     inOrder(reply, 'atmFillMailBody("Thanks\\n"', 'delete theReply', 'send theReply')
-    inOrder(reply, 'if replaceBody then', 'keystroke "a" using command down', `key code ${MAIL_BODY_START_KEY_CODE} using command down`, 'keystroke "v" using command down')
+    inOrder(reply, 'if replaceBody then', 'keystroke "a" using command down', `key code ${MAIL_BODY_START_KEY_CODE} using command down`, 'set the clipboard to bodyText', 'keystroke "v" using command down')
     for (const [script, needle] of [[compose, 'All good'], [reply, 'Thanks'], [forward, 'FYI']]) {
       expect(script).toContain(`if atmAxVal does not contain "${needle}" then error "BODY_PASTE_MISDIRECTED"`)
+      expect(script).toContain('if atmAxVal is not "" then')
     }
     for (const script of [compose, reply, forward]) {
       expect(script).not.toContain('set content')
@@ -607,6 +615,7 @@ describe('bulk mail_trash and mail_unjunk', () => {
     expect(lastScript()).toContain(`((current date) - atmStart) > ${MAIL_BULK_TRASH_BUDGET_SEC} then`)
     expect(lastScript()).toContain('set hits to (messages of (mailbox boxPath of acct) whose id is rid)')
     expect(lastScript()).not.toMatch(/\bdelete msg\b/)
+    expect(lastScript()).toContain('{"Deleted Messages", "Trash", "Bin", "Deleted Items"}')
 
     osascript.mockImplementation(() => '19\tmoved\n')
     const locate = locateOf([copy(19, 'c1@relay.example', 'Junk', 'junk'), copy(21, 'c2@relay.example'), copy(30, 'c2@relay.example', 'Sent Messages', 'sent')])
@@ -620,6 +629,7 @@ describe('bulk mail_trash and mail_unjunk', () => {
     expect(script).not.toContain(', 30,')
     expect(script).toContain('set guardName to "via \\"Cloaked\\""')
     expect(script).toContain('return "name_mismatch"')
+    expect(script).toContain('{"INBOX", "Inbox"}')
     expect(script).toContain('if (message id of msg) is not mid then return "mismatch"')
     expect(script).not.toMatch(/\bdelete\b|read status|\bactivate\b|System Events|\bwindow\b|\bclick\b|keystroke/)
   })
@@ -658,7 +668,9 @@ describe('bulk mail_trash and mail_unjunk', () => {
       expect(result.message).toContain(MAIL_SEND_TIMEOUT_GUIDANCE)
     }
     const locate = vi.fn(() => { throw new Error('Give node Full Disk Access') })
-    expect(mailTrashMany({ message_ids: ['a1@example.com'], confirm: true }, { locate }).message).toContain('Full Disk Access')
+    const unread = mailTrashMany({ message_ids: ['a1@example.com'], confirm: true }, { locate })
+    expect(unread.ok).toBe(false)
+    expect(unread.message).toContain('Full Disk Access')
   })
 
   it('escapes mailbox paths and refuses a non-integer id in the move scripts', () => {
@@ -690,7 +702,7 @@ describe('messages_send', () => {
       [{ to: ['not a phone'], text: 'hi' }],
       [{ to: ['+15551234567'] }],
       [{ to: ['+15551234567'], text: 'hi', attachment_path: '/tmp/definitely-not-here-93812.png' }],
-      [{ to: ['+15551234567'], text: 'hi', attachment_path: 'relative/file.png' }],
+      [{ to: ['+15551234567'], text: 'hi', attachment_path: 'package.json' }],
       [{ to: ['+15551234567', 'peter@example.com'], text: 'hi' }],
       [{ chat_id: 'iMessage;+;chat999', text: 'hi' }, chats([])],
       [{ chat_id: 'iMessage;+;chat1', text: 'hi' }, chats([{ guid: 'iMessage;+;chat1', displayName: 'Family', participantCount: 4 }])],
@@ -826,7 +838,9 @@ describe('calendar_edit, calendar_remove, calendar_rsvp and calendar_list_calend
     expect(lastScript()).toContain('set summary of theEvent to "New title"')
     expect(lastScript()).toContain('set start date of theEvent to atmMakeDate(2026, 9, 22, 10, 0)')
     expect(lastScript()).not.toContain('set location of theEvent')
-    expect(calendarEdit({ event_id: 'EVT-UID-1' }).ok).toBe(false)
+    const unchanged = calendarEdit({ event_id: 'EVT-UID-1' })
+    expect(unchanged.ok).toBe(false)
+    expect(unchanged.message).toContain('nothing to change')
     expect(calendarEdit({ title: 'New title' }).ok).toBe(false)
   })
 
@@ -1023,6 +1037,7 @@ describe('contacts writes', () => {
     const denied = contactsAdd({ first_name: 'Ada' }, { ...noOpen, attempts: 1, sleep: () => {} })
     expect(denied.message).toContain(CONTACTS_TCC_GUIDANCE)
     expect(denied.message).not.toContain(CONTACTS_APP_NOT_RUNNING_GUIDANCE)
+    expect([cold.ok, denied.ok]).toEqual([false, false])
   })
 
   it('opens only an allowed app, by argv without a shell', () => {
@@ -1059,6 +1074,7 @@ describe('write tools', () => {
   })
 
   it('sends a write to the daemon, or runs it here when there is none or it declines', async () => {
+    expect(await dispatchWriteTool('mail_automation_probe', {})).toMatchObject({ ok: false })
     const answered = vi.fn(async () => ({ delivered: true, response: { ok: true, message: 'daemon' } }))
     const rows = [
       [{ indexerMode: true, probe: vi.fn() }, 'local'],

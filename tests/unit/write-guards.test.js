@@ -46,6 +46,7 @@ describe('write guards', () => {
   it('takes recipients from arrays, comma lists and display names and rejects the whole list on one bad address', () => {
     expect(validateEmailList('Jo Doe <jo@example.com>, peter+tag@mail.example.co.uk', 'to'))
       .toEqual({ error: null, addresses: ['jo@example.com', 'peter+tag@mail.example.co.uk'] })
+    expect(validateEmailList('jo@example.com, ,', 'to')).toEqual({ error: null, addresses: ['jo@example.com'] })
     for (const list of [['ok@example.com', 'nope'], ['a@b'], ['a@b.com; do shell script "x"']]) {
       const result = validateEmailList(list, 'to')
       expect(result.addresses, list.join()).toEqual([])

@@ -187,7 +187,9 @@ describe('runPermissionsCommand', () => {
     })
     expect(code).toBe(0)
     expect(lines.join('\n')).toContain('Result: PASS')
-    expect(lines.join('\n')).toContain('System Events')
+    for (const surface of ['Contacts', 'Calendar', 'Mail', 'Messages', 'System Events']) {
+      expect(lines.join('\n'), surface).toContain(`${surface} = granted`)
+    }
     expect(lines.join('\n')).toContain('without another click')
   })
 

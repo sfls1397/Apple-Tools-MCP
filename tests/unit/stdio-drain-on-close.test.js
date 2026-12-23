@@ -70,6 +70,7 @@ describe('drainInFlightThenExit', () => {
     expect(result).toEqual({ drained: false, pending: 1 })
     expect(exited).toBe(true)
     expect(logs[1]).toBe('Gave up on 1 in-flight request(s) after 10ms.')
+    expect(await drainInFlightThenExit({ timeoutMs: 10, exit: () => {} })).toEqual({ drained: true, pending: 0 })
   })
 })
 
