@@ -52,6 +52,10 @@ describe('MCP server that does not hold the indexer lock, with no index and no c
       Messages: { messages_search: { query: 'x' }, messages_recent: {}, messages_conversation: { contact: 'x' } },
       Calendar: { calendar_search: { query: 'x' } }
     }
+    for (const [name, args] of Object.entries({ smart_search: { query: 'x' }, person_search: { name: 'x' } })) {
+      const { content } = await client.callTool({ name, arguments: args })
+      expect(content[0].text, name).toMatch(/^Note: the search index last finished a refresh 3 h ago/)
+    }
     for (const [source, tools] of Object.entries(searches)) {
       for (const [name, args] of Object.entries(tools)) {
         const { content } = await client.callTool({ name, arguments: args })

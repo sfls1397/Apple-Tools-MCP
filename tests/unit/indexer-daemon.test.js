@@ -78,6 +78,32 @@ describe('MCP stdio vs indexer daemon runtime', () => {
   })
 })
 
+describe('stdio server', () => {
+  it('answers a tools/call that is still running when the pipe closes', async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'atm-drain-'))
+    try {
+      fs.mkdirSync(path.join(home, '.apple-tools-mcp'))
+      fs.writeFileSync(path.join(home, '.apple-tools-mcp', 'indexer.lock'), `${process.pid}:${Date.now()}`)
+      const batch = [
+        { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'test', version: '0' } } },
+        { jsonrpc: '2.0', method: 'notifications/initialized' },
+        { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'audit_index', arguments: {} } }
+      ].map((m) => JSON.stringify(m)).join('\n') + '\n'
+      const ids = await new Promise((resolve, reject) => {
+        const child = spawn(process.execPath, [path.join(root, 'index.js')], { env: { PATH: process.env.PATH, HOME: home }, stdio: ['pipe', 'pipe', 'ignore'] })
+        let stdout = ''
+        child.stdout.on('data', (b) => { stdout += b })
+        child.on('error', reject)
+        child.on('close', () => resolve(stdout.split('\n').filter(Boolean).map((l) => JSON.parse(l).id)))
+        child.stdin.end(batch)
+      })
+      expect(ids).toEqual([1, 2])
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true })
+    }
+  }, 60000)
+})
+
 describe('HTTP server', () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'atm-http-'))
   let server, client

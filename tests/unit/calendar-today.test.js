@@ -61,6 +61,8 @@ function overlapSql() {
   add(8, 'Night off', mac(2026, 9, 2), mac(2026, 9, 2, 23, 59, 59), [[2026, 9, 2]], { ...allDay, cal: 4 })
   add(9, 'Trip', mac(2026, 8, 22), mac(2026, 8, 23, 23, 59, 59), [[2026, 8, 22], [2026, 8, 23]], allDay)
   add(10, 'Spring break', mac(2026, 3, 7), mac(2026, 3, 9, 23, 59, 59), [[2026, 3, 7], [2026, 3, 8], [2026, 3, 9]], allDay)
+  add(11, 'Daily pill', mac(2026, 3, 1), mac(2026, 3, 1, 23, 59, 59), [], { ...allDay, rec: 1 })
+  rows.push(occurrence(mac(2026, 3, 8), 11, mac(2026, 3, 8), mac(2026, 3, 8, 23, 59, 59)))
   return SCHEMA + rows.join('\n')
 }
 
@@ -149,6 +151,8 @@ describe('calendar reads', () => {
     expect([trip.title, trip.startTimestamp]).toEqual(['Trip', new Date(2026, 7, 22).getTime()])
     const [springBreak] = await day('2026-03-09')
     expect([springBreak.title, springBreak.startTimestamp]).toEqual(['Spring break', new Date(2026, 2, 7).getTime()])
+    const pill = (await day('2026-03-08')).find((e) => e.title === 'Daily pill')
+    expect(pill.startTimestamp).toBe(new Date(2026, 2, 8).getTime())
     expect(await titles('2026-11-14')).toEqual([])
 
     expect(fs.readdirSync('/tmp').filter((f) => f.startsWith(`${indexer.CALENDAR_TMP_PREFIX}${process.pid}-`))).toEqual([])
@@ -156,9 +160,13 @@ describe('calendar reads', () => {
 
   it('calendar_free_time blocks only the part of an overnight event inside the day, and no all-day event', async () => {
     writeDb(overlapSql())
-    const free = await search.calculateFreeTime('2026-09-02', { startHour: 0, endHour: 24, calendarName: 'Night' })
-    expect(free.success).toBe(true)
-    expect(free.freeSlots.map((s) => [s.start, s.duration])).toEqual([['1:00 AM', 23 * 60]])
+    const slots = async (date) => {
+      const free = await search.calculateFreeTime(date, { startHour: 0, endHour: 24, calendarName: 'Night' })
+      expect(free.success).toBe(true)
+      return free.freeSlots.map((s) => [s.start, s.duration])
+    }
+    expect(await slots('2026-09-01')).toEqual([['12:00 AM', 23 * 60]])
+    expect(await slots('2026-09-02')).toEqual([['1:00 AM', 23 * 60]])
   })
 
   it('a calendar that cannot be read is an error, never an empty day', async () => {

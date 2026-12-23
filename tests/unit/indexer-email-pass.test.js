@@ -13,12 +13,16 @@ vi.mock('@huggingface/transformers', () => ({
   }
 }))
 
-const lance = vi.hoisted(() => ({ connects: [], Session: null }))
+const lance = vi.hoisted(() => ({ connects: [], caps: [], Session: null }))
 
 vi.mock('@lancedb/lancedb', async (importOriginal) => {
   const actual = await importOriginal()
   lance.Session = actual.Session
-  return { ...actual, connect: (...args) => { lance.connects.push(args); return actual.connect(...args) } }
+  return {
+    ...actual,
+    Session: function Session (...args) { lance.caps.push(args); return new actual.Session(...args) },
+    connect: (...args) => { lance.connects.push(args); return actual.connect(...args) }
+  }
 })
 
 const saved = {}
@@ -87,6 +91,7 @@ describe('indexEmails passes (fake Mail folder)', () => {
     expect(s).toContain('Discrepancy: 0')
     expect(lance.connects.length).toBeGreaterThan(0)
     for (const [, , session] of lance.connects) expect(session).toBeInstanceOf(lance.Session)
+    expect(lance.caps).toEqual([[64n * 1024n * 1024n, 256n * 1024n * 1024n]])
   })
 
   it('second pass skips the known copy before parsing and takes the early exit with no ID reads', async () => {
