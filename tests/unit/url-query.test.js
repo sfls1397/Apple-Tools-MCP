@@ -140,6 +140,13 @@ describe('maskPasscodes', () => {
     const notes = `Join https://example.zoom.us/j/1000000001?pwd=${PASS}\nPasscode: ${PASS}\nAgenda: budget review`
     expect(hideMeetingSecrets(notes)).toBe('Join https://example.zoom.us/j/1000000001\nPasscode: [hidden]\nAgenda: budget review')
   })
+
+  it('stays fast on a long run of commas (no quadratic dial-string scan)', () => {
+    const text = ','.repeat(30000)
+    const started = Date.now()
+    expect(maskPasscodes(text)).toBe(text)
+    expect(Date.now() - started).toBeLessThan(500)
+  })
 })
 
 describe('calendar_search prints event notes without passcodes', () => {

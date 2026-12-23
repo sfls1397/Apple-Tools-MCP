@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest'
-import { INDEX_TABLE_NAMES, createLanceTableCache } from '../../lib/lancedbTables.js'
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
+import * as lancedb from '@lancedb/lancedb'
+import { INDEX_TABLE_NAMES, LANCE_CONNECT_OPTIONS, createLanceTableCache } from '../../lib/lancedbTables.js'
 
 function mockConnection(getNames) {
   return {
@@ -185,6 +189,19 @@ describe('createLanceTableCache / isIndexReady (on-disk readiness, not local cyc
       expect(connects).toBe(2)
     } finally {
       process.off('unhandledRejection', onUnhandled)
+    }
+  })
+
+  it('shows an open reader the rows another connection writes', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'atm-shared-'))
+    try {
+      const writer = await (await lancedb.connect(dir, LANCE_CONNECT_OPTIONS)).createTable('emails', [{ id: '1' }])
+      const reader = await (await lancedb.connect(dir, LANCE_CONNECT_OPTIONS)).openTable('emails')
+      expect(await reader.countRows()).toBe(1)
+      await writer.add([{ id: '2' }])
+      expect(await reader.countRows()).toBe(2)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
     }
   })
 })
