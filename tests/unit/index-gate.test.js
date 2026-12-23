@@ -1,5 +1,5 @@
 
-import { describe, it, expect, afterAll } from 'vitest'
+import { describe, it, expect, afterAll, vi } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -9,13 +9,6 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { indexQueryGate, indexUnavailableMessage, BUILDING_INITIAL_INDEX_MESSAGE, INDEXING_NEW_DATA_MESSAGE, staleIndexNote, STALE_INDEX_FLOOR_MS } from '../../lib/indexGate.js'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
-
-describe('index.js rebuild_index', () => {
-  it('ends the cycle when a rebuild throws, so searches are not blocked for good', () => {
-    const indexSrc = fs.readFileSync(path.join(root, 'index.js'), 'utf8')
-    expect(indexSrc).toMatch(/Index rebuild error:[\s\S]{0,80}applyCycleEnd\(false\)/)
-  })
-})
 
 describe('search gate while indexing', () => {
   it('blocks only the process that holds the lock, until its first cycle ends', () => {
@@ -72,6 +65,35 @@ describe('MCP server that does not hold the indexer lock, with no index and no c
       const reply = await client.callTool({ name, arguments: { date: 'today' } })
       expect(reply.isError, name).toBe(true)
     }
+  }, 60000)
+})
+
+describe('MCP server whose rebuild_index throws', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'atm-rebuild-'))
+  let client
+
+  afterAll(async () => {
+    await client?.close()
+    fs.rmSync(home, { recursive: true, force: true })
+  })
+
+  it('ends the cycle, so a later rebuild is not refused as still in progress', async () => {
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [path.join(root, 'index.js')],
+      env: { PATH: process.env.PATH, HOME: home },
+      stderr: 'pipe'
+    })
+    let log = ''
+    transport.stderr.on('data', (chunk) => { log += chunk })
+    client = new Client({ name: 'rebuild-test', version: '1.0.0' })
+    await client.connect(transport)
+    await vi.waitFor(() => expect(log).toContain('Indexing complete.'), { timeout: 30000 })
+
+    const rebuild = () => client.callTool({ name: 'rebuild_index', arguments: { sources: true } })
+    await rebuild()
+    await vi.waitFor(() => expect(log).toContain('Index rebuild error:'), { timeout: 30000 })
+    expect((await rebuild()).content[0].text).not.toContain('already in progress')
   }, 60000)
 })
 
