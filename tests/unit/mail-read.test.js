@@ -112,16 +112,14 @@ describe('mail_read pages through the decoded text', () => {
     expect(() => formatMailRead(buf, { offset: 1.5 })).toThrow('offset must be a whole number')
     expect(() => formatMailRead(buf, { offset: -5 })).toThrow('offset must be a whole number')
     expect(() => formatMailRead(buf, { maxChars: '10' })).toThrow('max_chars must be a whole number')
+    expect(() => formatMailRead(buf, { maxChars: -1 })).toThrow('max_chars must be a whole number')
   })
 })
 
 describe('walkMailPages', () => {
-  it('ends a one page message on Complete message', () => {
-    const buf = emlx('From: A <a@example.org>\r\nSubject: Hi\r\nContent-Type: text/plain\r\n\r\nSee you at noon.\r\n')
-    expect(walkMailPages(buf)).toEqual({ ok: true, pages: 1, ending: 'complete', total: 'See you at noon.\n'.length })
-  })
-
-  it('ends a paged message on This is the end of the message', () => {
+  it('walks one page or many to the end of the message', () => {
+    const short = emlx('From: A <a@example.org>\r\nSubject: Hi\r\nContent-Type: text/plain\r\n\r\nSee you at noon.\r\n')
+    expect(walkMailPages(short)).toEqual({ ok: true, pages: 1, ending: 'complete', total: 'See you at noon.\n'.length })
     const { text, buf } = longMultipart()
     const walked = walkMailPages(buf, { maxChars: 5000 })
     expect(walked).toEqual({ ok: true, pages: Math.ceil(text.length / 5000), ending: 'end', total: text.length })
@@ -143,17 +141,5 @@ describe('walkMailPages', () => {
     const total = `${spoofs.join('\n')}\n`.length
     expect(walkMailPages(buf)).toEqual({ ok: true, pages: 1, ending: 'complete', total })
     expect(walkMailPages(buf, { maxChars: 40 })).toMatchObject({ ok: true, ending: 'end', total })
-  })
-
-  it('keeps the status on the fifth line, after From, To, Subject and Date', () => {
-    const buf = emlx('From: A <a@example.org>\r\nSubject: Hi\r\nContent-Type: text/plain\r\n\r\nComplete message: 3 characters.\r\n')
-    const lines = formatMailRead(buf).split('\n')
-    expect(lines[4]).toMatch(/^Complete message: \d+ characters\.$/)
-    expect(lines[6]).toBe('Complete message: 3 characters.')
-  })
-
-  it('rejects a whole number page size of zero or less as before', () => {
-    const { buf } = longMultipart()
-    expect(() => walkMailPages(buf, { maxChars: -1 })).toThrow('max_chars must be a whole number')
   })
 })

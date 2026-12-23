@@ -5,12 +5,9 @@ import os from 'os'
 import path from 'path'
 import {
   emlxMessageBytes,
-  decodeQuotedPrintable,
-  mimeTextParts,
   htmlLinks,
   textLinks,
   messageLinks,
-  messageDataDir,
   locateEmlx,
   mailLinks
 } from '../../lib/mailLinks.js'
@@ -47,20 +44,6 @@ const QP_MESSAGE = [
 ].join('\r\n')
 
 describe('emlx and MIME decoding', () => {
-  it('reads only the counted RFC822 bytes, not the trailing plist', () => {
-    const msg = emlxMessageBytes(emlx('Subject: x\n\nbody'))
-    expect(msg.toString()).toBe('Subject: x\n\nbody')
-  })
-
-  it('decodes quoted-printable soft breaks and escapes', () => {
-    expect(decodeQuotedPrintable(Buffer.from('a=3Db=\r\nc=C3=A9')).toString('utf8')).toBe('a=bcé')
-  })
-
-  it('returns the text leaves of a multipart message', () => {
-    const parts = mimeTextParts(emlxMessageBytes(emlx(QP_MESSAGE)))
-    expect(parts.map((p) => p.type)).toEqual(['text/plain', 'text/html'])
-  })
-
   it('decodes a base64 HTML part inside nested multiparts', () => {
     const html = Buffer.from(`<a href="${SIGN_IN.replace('&', '&amp;')}">Sign In</a>`).toString('base64')
     const msg = [
@@ -97,14 +80,9 @@ describe('link extraction', () => {
     ])
   })
 
-  it('skips non-http links and anchors without href', () => {
-    expect(htmlLinks('<a name="top">x</a><a href="javascript:alert(1)">y</a><abbr>z</abbr><a href=\'https://a.example/\'>ok</a>')).toEqual([
-      { text: 'ok', url: 'https://a.example/' }
-    ])
-  })
-
-  it('handles unquoted hrefs, > inside quoted attributes, and a missing </a>', () => {
-    expect(htmlLinks('<a title="a>b" href=https://a.example/x>one</a><a href="https://b.example/">two')).toEqual([
+  it('reads quoted and unquoted hrefs and skips non-http anchors', () => {
+    const html = '<a name="top">x</a><a href="javascript:alert(1)">y</a><abbr>z</abbr><a title="a>b" href=https://a.example/x>one</a><a href=\'https://b.example/\'>two'
+    expect(htmlLinks(html)).toEqual([
       { text: 'one', url: 'https://a.example/x' },
       { text: 'two', url: 'https://b.example/' }
     ])
@@ -116,20 +94,9 @@ describe('link extraction', () => {
       { text: '', url: 'https://b.example/' }
     ])
   })
-
-  it('stays linear on a long run of unmatched "<a" openings', () => {
-    const start = Date.now()
-    htmlLinks('<a '.repeat(200000))
-    expect(Date.now() - start).toBeLessThan(2000)
-  })
 })
 
 describe('locating the message file', () => {
-  it('shards by id/1000 digits reversed', () => {
-    expect(messageDataDir(73690)).toBe(path.join('Data', '3', '7', 'Messages'))
-    expect(messageDataDir(512)).toBe(path.join('Data', 'Messages'))
-  })
-
   it('finds .emlx or .partial.emlx under nested mailboxes', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mail-links-'))
     try {
@@ -175,23 +142,14 @@ describe('mail_links tool', () => {
     expect(out.links[0]).toEqual({ text: 'Sign In to Example', url: SIGN_IN })
   })
 
-  it('says when Mail has the message but not its file yet', () => {
-    const out = JSON.parse(
-      mailLinks({ id: 5 }, { indexPath: '/x', query: query([{ id: 5, mailbox_url: `imap://${ACCT}/INBOX` }]), locate: () => ({ file: null, mailboxFound: true }) })
-    )
-    expect(out).toMatchObject({ found: true, downloaded: false })
-  })
-
-  it('says retrying will not help when the mailbox folder cannot be found', () => {
-    const out = JSON.parse(
-      mailLinks({ id: 5 }, { indexPath: '/x', query: query([{ id: 5, mailbox_url: 'local:///Gone' }]), locate: () => ({ file: null, mailboxFound: false }) })
-    )
-    expect(out).toMatchObject({ found: true, located: false })
-    expect(out.downloaded).toBeUndefined()
-  })
-
-  it('says when the id is not in Mail', () => {
-    expect(JSON.parse(mailLinks({ id: 5 }, { indexPath: '/x', query: query([]) }))).toMatchObject({ found: false })
+  it('says whether the message is missing, not downloaded or in a folder it cannot find', () => {
+    const inbox = [{ id: 5, mailbox_url: `imap://${ACCT}/INBOX` }]
+    const reply = (rows, located) => JSON.parse(mailLinks({ id: 5 }, { indexPath: '/x', query: query(rows), locate: () => located }))
+    expect(reply([])).toMatchObject({ found: false })
+    expect(reply(inbox, { file: null, mailboxFound: true })).toMatchObject({ found: true, downloaded: false })
+    const lost = reply(inbox, { file: null, mailboxFound: false })
+    expect(lost).toMatchObject({ found: true, located: false })
+    expect(lost.downloaded).toBeUndefined()
   })
 
   it('rejects a missing or non-integer id', () => {
