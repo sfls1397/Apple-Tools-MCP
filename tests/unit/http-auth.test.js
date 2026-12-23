@@ -18,7 +18,7 @@ describe('HTTP auth token', () => {
   })
 
   it('makes a new token when there is none or one is forced, and never logs it or puts it in argv', () => {
-    const missing = () => { throw new Error('security: item not found') }
+    const missing = () => { throw Object.assign(new Error('security: item not found'), { status: 44 }) }
     const cases = [
       { read: missing, forceNew: false },
       { read: () => Buffer.from('   \n'), forceNew: false },
@@ -35,6 +35,29 @@ describe('HTTP auth token', () => {
       expect(writes).toHaveLength(1)
       expect(JSON.stringify(keychain.mock.calls.map(([, args]) => args))).not.toContain(fake(1))
       expect(JSON.stringify(log.mock.calls)).not.toContain(fake(1))
+    }
+  })
+
+  it('only a missing Keychain item (exit 44) makes a new token; a locked or failing Keychain is an error in bounded time', () => {
+    for (const status of [44, 36, 51, 1, undefined]) {
+      const commands = []
+      let timeout
+      const execFileSync = (_file, args, options) => {
+        commands.push(args[0])
+        if (args[0] !== 'find-generic-password') return Buffer.from('')
+        timeout = options.timeout
+        throw Object.assign(new Error('security failed FAKE_KEYCHAIN_TOKEN'), { status })
+      }
+      let outcome = ''
+      try {
+        outcome = String(loadOrCreateHttpAuthToken({ env: {}, execFileSync, log: () => {} }).generated)
+      } catch (error) {
+        outcome = String(error)
+      }
+      expect(commands).toEqual(status === 44 ? ['find-generic-password', '-i'] : ['find-generic-password'])
+      expect(outcome).toMatch(status === 44 ? /^true$/ : /Keychain read failed/)
+      expect(outcome).not.toContain('FAKE')
+      expect(timeout).toBeGreaterThan(0)
     }
   })
 
