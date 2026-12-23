@@ -92,7 +92,7 @@ import {
   dispatchWriteTool,
   mcpWriteResult
 } from '../../lib/writeTools.js'
-import { resolveSmokePath, mailDraftSmokeArgs, planMailSmokeTouch, parseSmokeArgs, extractContactId, extractEventId, extractEventKitId, pickSmokeCalendar, smokeEventWindow } from '../../scripts/smoke-writes.js'
+import { resolveSmokePath, mailDraftSmokeArgs, planMailSmokeTouch, parseSmokeArgs, extractContactId, extractEventId, extractEventKitId, pickSmokeCalendar, smokeEventWindow, mailProbeSeverity, messagesProbeSeverity, calendarListSeverity } from '../../scripts/smoke-writes.js'
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const ONE = { to: ['a@example.com'], subject: 'Hi', body: 'Hello' }
@@ -608,6 +608,10 @@ describe('messages_send', () => {
     expect(lastScript()).toContain('participant "+15551234567"')
     expect(lastScript()).toContain('send "On my way" to theTarget')
     expect(lastScript()).toContain(`send (POSIX file "${file}") to theTarget`)
+    alwaysThrow(HANG)
+    const hung = messagesSend({ to: ['+15551234567'], text: 'On my way' })
+    expect(hung.ok).toBe(false)
+    expect(hung.message).toContain(MESSAGES_TCC_GUIDANCE)
   })
 
   it('sends nothing for a bad handle, missing content, a bad attachment, an unknown chat or unconfirmed recipients', () => {
@@ -997,6 +1001,9 @@ describe('write smoke script', () => {
       if (where) expect(route.path).toBe(where)
     }
     expect(planMailSmokeTouch({ apply: false, daemonPath: false })).toMatchObject({ useMailDraft: false })
+    for (const severity of [mailProbeSeverity, messagesProbeSeverity, calendarListSeverity]) {
+      expect([severity(false), severity(true)], severity.name).toEqual(['warning', 'error'])
+    }
     expect(mailDraftSmokeArgs('20260920143000').to[0]).toContain('atm-mail-probe-')
   })
 
