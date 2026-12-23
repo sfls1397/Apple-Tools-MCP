@@ -28,12 +28,14 @@ import uuid
 import zoneinfo
 
 PASSED, FAILED, BAD_USAGE, REFUSED, LIVE_CHANGED = 0, 1, 2, 3, 4
+INTERRUPTED = 128 + signal.SIGINT
 ANSWERED, TOOL_ERROR, PROTOCOL_ERROR = 0, 1, 2
 NOT_CALLED = 'not called'
 PARTS = Path(__file__).resolve().parent / 'try-apple-tools-parts'
 SCENARIOS = PARTS / 'scenarios'
 STAND_INS = PARTS / 'stand-ins'
 SANDBOX = '/usr/bin/sandbox-exec'
+VOLUMES = '/Volumes'
 LIST_TOOLS = 'tools/list'
 STEP_SECONDS = 120
 SERVER_SECONDS = 600
@@ -228,7 +230,7 @@ def policy(scratch, readable, hidden, real):
              '(deny network*)', '(deny appleevent-send)', '(deny lsopen)', '(deny signal)', '(allow signal (target same-sandbox))',
              '(deny process-info*)', '(allow process-info* (target same-sandbox))', '(deny sysctl-read (sysctl-name-prefix "kern.procargs"))',
              '(deny system-sched)', '(deny user-preference-write)', '(deny mach-lookup)', f'(allow mach-lookup {" ".join(f"(global-name {quoted(name)})" for name in SERVICES)})',
-             f'(deny file-read-data (subpath {quoted(real)}))', *(f'(allow file-read-data (subpath {quoted(path)}))' for path in readable),
+             f'(deny file-read-data (subpath {quoted(real)}) (subpath {quoted(VOLUMES)}))', *(f'(allow file-read-data (subpath {quoted(path)}))' for path in [*readable, scratch]),
              *(f'(deny file-read-data (subpath {quoted(path)}))' for path in hidden),
              f'(deny file-read-data (prefix {quoted(CALENDAR_COPY)}))', f'(allow file-read-data file-write* {own_copy})',
              *(f'(deny process-exec (subpath {quoted(path)}))' for path in written), f'(deny process-exec {own_copy})',
@@ -718,8 +720,20 @@ def run_scenario(name, scenario, side, folder, mark, live, now):
                 steady_refused=counted(steady(call, scratch, side['tree'], began) for call in refused))
 
 
+def without_filters(tree):
+    listed = subprocess.run(['git', '-C', str(tree), 'config', '--null', '--name-only', '--get-regexp', r'^filter\..*\.(clean|smudge|process|required)$'], capture_output=True, timeout=120)
+    keys = [key for key in listed.stdout.decode(errors='surrogateescape').split('\0') if key]
+    first = int(os.environ.get('GIT_CONFIG_COUNT') or 0)
+    environment = dict(os.environ, GIT_CONFIG_COUNT=str(first + len(keys)))
+    for number, key in enumerate(keys, first):
+        environment[f'GIT_CONFIG_KEY_{number}'] = key
+        environment[f'GIT_CONFIG_VALUE_{number}'] = 'false' if key.endswith('.required') else ''
+    return environment
+
+
 def git(tree, *arguments):
-    result = subprocess.run(['git', '--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-C', str(tree), *arguments], capture_output=True, timeout=120)
+    result = subprocess.run(['git', '--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-C', str(tree), *arguments], capture_output=True, timeout=120,
+                            env=without_filters(tree))
     if result.returncode:
         raise Refusal(f'git {arguments[0]} failed in {tree}: {result.stderr.decode(errors="replace").strip()[:200]}')
     return result.stdout
@@ -742,7 +756,7 @@ def clean_copy(tree, reference, folder, modules):
 
 def tree_name(tree):
     head = git(tree, 'rev-parse', 'HEAD').decode().strip()[:10]
-    return head + (' with uncommitted changes' if git(tree, 'status', '--porcelain').strip() else '')
+    return head + (' with uncommitted changes' if git(tree, 'status', '--porcelain', '--ignore-submodules=all').strip() else '')
 
 
 def differences(name, base, mine):
@@ -804,6 +818,11 @@ def outcome(command, result):
     print(' '.join(f'Decisive outcome: ran: {command} -> result: {result}'.split()))
 
 
+def removal_problem(folder):
+    shutil.rmtree(folder, ignore_errors=True)
+    return f'the throwaway folder could not be removed, delete it by hand: {folder}' if os.path.lexists(folder) else None
+
+
 def try_checkout(args, scenarios, command):
     side, folder = prepare(args.checkout, args.scratch)
     mark, now = 'try-' + uuid.uuid4().hex[:12], datetime.datetime.now(ZONE)
@@ -830,10 +849,11 @@ def try_checkout(args, scenarios, command):
                 print('\n'.join(run['differences'] or [f'{name}: no difference from {args.base}']))
                 print('\n'.join(f'FAILED on {where}: {side_run["failure"]}' for where, side_run in (('the checkout', run), (args.base, old)) if side_run['failure']) + '\n', flush=True)
     finally:
+        left = None if args.keep else removal_problem(folder)
         if args.keep:
             print(f'Kept: {folder}')
-        else:
-            shutil.rmtree(folder, ignore_errors=True)
+        if left:
+            print(left)
         ours, others = live_changes(before, denied, mark)
         for path in others:
             print(f'Live file changed by something else during the run (the fence denied it to this run): {path}')
@@ -845,6 +865,7 @@ def try_checkout(args, scenarios, command):
         differing = [run['name'] for run in runs if run['differences']]
         result += f', {"different from " + args.base + " in " + ", ".join(differing) if differing else "no difference from " + args.base} ({commit[:10]})'
     result += '; FAILED: ' + ' | '.join(failures) if failures else ''
+    result += f'; {left}' if left else ''
     outcome(command, result + ('; LIVE STATE CHANGED: ' + ', '.join(ours) if ours else '; live state untouched by this run'))
     return LIVE_CHANGED if ours else FAILED if failures else PASSED
 
@@ -870,6 +891,9 @@ def main(arguments):
         if not args.checkout or not args.scenario:
             parser.error('give a checkout and --scenario, or --list')
         return try_checkout(args, chosen(args.scenario), shlex.join(['scripts/try-apple-tools', *arguments]))
+    except KeyboardInterrupt:
+        print('try-apple-tools: stopped by Ctrl-C', file=sys.stderr)
+        return INTERRUPTED
     except BadScenario as error:
         print(f'try-apple-tools: {error}', file=sys.stderr)
         return BAD_USAGE

@@ -30,6 +30,12 @@ describe('LaunchAgent examples start through node, never a package file', () => 
     }
   })
 
+  it('runs the HTTP server at standard priority and leaves the indexer in the background', () => {
+    const priority = (file) => read(`examples/${file}`).match(/<key>ProcessType<\/key>\s*<string>([^<]*)<\/string>/)?.[1]
+    expect(priority('com.apple-tools-http.plist')).toBe('Standard')
+    expect(priority('com.apple-tools-indexer.plist')).toBe('Background')
+  })
+
   it('README plist example starts through node as well', () => {
     const xml = read('README.md').match(/<plist version="1.0">[\s\S]*?<\/plist>/)[0]
     expect(args(xml)[0]).toMatch(/node$/)

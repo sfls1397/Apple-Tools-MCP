@@ -225,4 +225,38 @@ describe('stale email rows that share one Message-ID', () => {
     expect(new Set(after.map(r => r.filePath)).size).toBe(after.length)
     for (const r of after) expect(fs.existsSync(r.filePath)).toBe(true)
   })
+
+  it('lets timers such as the lock heartbeat run between files while it checks them slowly', async () => {
+    const folder = (name) => path.join(dupAcct, 'INBOX.mbox', name, 'Data', 'Messages')
+    for (const n of [903, 904]) writeEmlx(path.join(folder('NEW-UUID'), `${n}.emlx`), { messageId: `<slow${n}@example.com>`, subject: `Slow fixture ${n}` })
+    await indexer.indexEmails()
+    fs.renameSync(path.join(dupAcct, 'INBOX.mbox', 'NEW-UUID'), path.join(dupAcct, 'INBOX.mbox', 'THIRD-UUID'))
+
+    let sinceTimer = 0
+    let longestWithoutTimer = 0
+    let slowCalls = 0
+    const slowly = (real) => (file, ...rest) => {
+      if (String(file).endsWith('.emlx')) {
+        slowCalls++
+        longestWithoutTimer = Math.max(longestWithoutTimer, ++sinceTimer)
+        const until = Date.now() + 120
+        while (Date.now() < until);
+      }
+      return real(file, ...rest)
+    }
+    const realStat = fs.statSync.bind(fs)
+    const realOpen = fs.openSync.bind(fs)
+    const stat = vi.spyOn(fs, 'statSync').mockImplementation(slowly(realStat))
+    const open = vi.spyOn(fs, 'openSync').mockImplementation(slowly(realOpen))
+    const timer = setInterval(() => { sinceTimer = 0 }, 5)
+    try {
+      expect((await indexer.indexEmails()).repathed).toBe(4)
+    } finally {
+      clearInterval(timer)
+      stat.mockRestore()
+      open.mockRestore()
+    }
+    expect(slowCalls).toBeGreaterThanOrEqual(12)
+    expect(longestWithoutTimer).toBeLessThanOrEqual(2)
+  })
 })
