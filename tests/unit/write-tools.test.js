@@ -180,6 +180,7 @@ describe('mail_send', () => {
     expect(script).toContain('address:"peter@example.com"')
     expect(script).toContain('atmFillMailBody("All good", "All good", "Status", newMessage, true)')
     expect(script).toContain('send newMessage')
+    expect(osascript.mock.calls.find(([s]) => s === script)[1]).toMatchObject({ timeout: MAIL_COMPOSE_TIMEOUT_MS })
     const verify = firstVerifyScript()
     expect(verify).toContain('subj is "Status"')
     expect(verify).toContain('peter@example.com')
