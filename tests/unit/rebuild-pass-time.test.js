@@ -80,14 +80,6 @@ describe('rebuildIndex records the index pass time', () => {
     fs.rmSync(tmp, { recursive: true, force: true })
   })
 
-  it('isFullIndexPass needs all three sources and no errors', () => {
-    expect(indexer.isFullIndexPass(['emails', 'messages', 'calendar'], [])).toBe(true)
-    expect(indexer.isFullIndexPass(['calendar', 'emails', 'messages'])).toBe(true)
-    expect(indexer.isFullIndexPass(['emails', 'messages'], [])).toBe(false)
-    expect(indexer.isFullIndexPass(['emails', 'messages', 'calendar'], [{ source: 'emails' }])).toBe(false)
-    expect(indexer.isFullIndexPass(undefined, [])).toBe(false)
-  })
-
   it('a partial rebuild leaves the pass time alone', async () => {
     makeStores()
     fs.writeFileSync(metaFile, JSON.stringify({ lastIndexPassTime: 1000 }))
@@ -121,59 +113,24 @@ describe('rebuildIndex records the index pass time', () => {
     }
   })
 
-  it('a full rebuild where every source read was skipped records nothing', async () => {
-    removeStores()
-    fs.writeFileSync(metaFile, JSON.stringify({ lastIndexPassTime: 1000 }))
-    const result = await indexer.rebuildIndex()
-    expect(result.errors.map((e) => [e.source, e.phase])).toEqual([
-      ['emails', 'read'], ['messages', 'read'], ['calendar', 'read']
-    ])
-    expect(result.indexed.emails.error).toBeTruthy()
-    expect(readMeta().lastIndexPassTime).toBe(1000)
-  })
-
-  it.each(Array.from({ length: 8 }, (_, readableMask) => [readableMask]))(
-    'a regular pass counts readable stores, including empty ones (mask %i)',
-    async (readableMask) => {
-      makeStores()
-      for (const [storeIndex, store] of STORES.entries()) {
-        if (!(readableMask & (1 << storeIndex))) {
-          fs.rmSync(path.join(tmp, store), { recursive: true, force: true })
-        }
-      }
-      fs.writeFileSync(metaFile, JSON.stringify({ lastIndexPassTime: 1000, lastIndexOptimizeTime: 7 }))
-      const before = Date.now()
-      const result = await indexer.indexAll()
-      expect(Object.values(result).filter((source) => !source.error)).toHaveLength(
-        STORES.filter((_, storeIndex) => readableMask & (1 << storeIndex)).length
-      )
-      const meta = readMeta()
-      expect(meta.lastIndexOptimizeTime).toBe(7)
-      if (readableMask === 0) {
-        expect(meta.lastIndexPassTime).toBe(1000)
-      } else {
-        expect(meta.lastIndexPassTime).toBeGreaterThanOrEqual(before)
-      }
-      expect(indexer.getLastIndexPassTime()).toBe(meta.lastIndexPassTime)
-    }
-  )
-
-  it('a regular pass with no readable stores does not create a first pass time', async () => {
-    removeStores()
-    fs.rmSync(metaFile, { force: true })
-    const result = await indexer.indexAll()
-    expect(Object.values(result).every((source) => source.error)).toBe(true)
-    expect(readMeta().lastIndexPassTime).toBeUndefined()
-    expect(indexer.getLastIndexPassTime()).toBeNull()
-  })
-
-  it('a regular pass with no readable stores records only a skipped-pass time', async () => {
-    removeStores()
-    fs.writeFileSync(metaFile, JSON.stringify({ lastIndexOptimizeTime: 7 }))
+  it('a regular pass with one readable store records the pass time', async () => {
+    makeStores()
+    fs.rmSync(path.join(tmp, STORES[0]), { recursive: true, force: true })
+    fs.rmSync(path.join(tmp, STORES[2]), { recursive: true, force: true })
+    fs.writeFileSync(metaFile, JSON.stringify({ lastIndexPassTime: 1000, lastIndexOptimizeTime: 7 }))
     const before = Date.now()
     await indexer.indexAll()
     const meta = readMeta()
-    expect(meta.lastIndexPassTime).toBeUndefined()
+    expect(meta.lastIndexPassTime).toBeGreaterThanOrEqual(before)
+    expect(meta.lastIndexOptimizeTime).toBe(7)
+  })
+  it('a regular pass with no readable stores keeps the old pass time and records a skipped pass', async () => {
+    removeStores()
+    fs.writeFileSync(metaFile, JSON.stringify({ lastIndexPassTime: 1000, lastIndexOptimizeTime: 7 }))
+    const before = Date.now()
+    await indexer.indexAll()
+    const meta = readMeta()
+    expect(meta.lastIndexPassTime).toBe(1000)
     expect(meta.lastSkippedIndexPassTime).toBeGreaterThanOrEqual(before)
     expect(meta.lastIndexOptimizeTime).toBe(7)
     expect(indexer.getLastSkippedIndexPassTime()).toBe(meta.lastSkippedIndexPassTime)

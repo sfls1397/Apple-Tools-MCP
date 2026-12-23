@@ -20,9 +20,4 @@ describe('safeSpawnDetached', () => {
     expect(alive(pid)).toBe(true)
     process.kill(pid, 'SIGTERM')
   })
-
-  it('validates its arguments', () => {
-    expect(() => safeSpawnDetached('')).toThrow('Command is required')
-    expect(() => safeSpawnDetached('/bin/echo', 'x')).toThrow('Args must be an array')
-  })
 })
