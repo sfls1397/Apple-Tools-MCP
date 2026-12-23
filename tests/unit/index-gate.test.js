@@ -61,6 +61,10 @@ describe('MCP server that does not hold the indexer lock, with no index and no c
       }
     }
 
+    fs.writeFileSync(path.join(appDir, 'index-meta.json'), JSON.stringify({ lastSkippedIndexPassTime: Date.now() }))
+    const never = await client.callTool({ name: 'mail_recent', arguments: {} })
+    expect(never.content[0].text).toMatch(/^Note: the search index has never/)
+
     for (const name of ['calendar_date', 'calendar_free_time', 'calendar_upcoming']) {
       const reply = await client.callTool({ name, arguments: { date: 'today' } })
       expect(reply.isError, name).toBe(true)
