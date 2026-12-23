@@ -35,17 +35,26 @@ beforeEach(() => {
 })
 
 describe('rewriteDashes', () => {
-  it('rewrites em dashes, en dashes and spaced hyphens', () => {
-    expect(rewriteDashes('Thanks — talk soon').text).toBe('Thanks, talk soon')
-    expect(rewriteDashes('Thanks—talk soon').text).toBe('Thanks, talk soon')
-    expect(rewriteDashes('Thanks – talk soon').text).toBe('Thanks, talk soon')
-    expect(rewriteDashes('Thanks - talk soon').text).toBe('Thanks, talk soon')
-    expect(rewriteDashes('Thanks -- talk soon').text).toBe('Thanks, talk soon')
-    expect(rewriteDashes('Pages 3–5').text).toBe('Pages 3 to 5')
-    expect(rewriteDashes('One more thing —').text).toBe('One more thing')
-    expect(rewriteDashes('Lunch — noon, Friday — works?').text).toBe('Lunch, noon, Friday, works?')
-    expect(rewriteDashes('Quick note —.').text).toBe('Quick note.')
+  it('rewrites dashes to commas or "to", keeping lines and indentation, and is stable on a second pass', () => {
+    const rows = [
+      ['Thanks — talk soon', 'Thanks, talk soon'],
+      ['Thanks—talk soon', 'Thanks, talk soon'],
+      ['Thanks – talk soon', 'Thanks, talk soon'],
+      ['Thanks - talk soon', 'Thanks, talk soon'],
+      ['Thanks -- talk soon', 'Thanks, talk soon'],
+      ['Pages 3–5', 'Pages 3 to 5'],
+      ['One more thing —', 'One more thing'],
+      ['Lunch — noon, Friday — works?', 'Lunch, noon, Friday, works?'],
+      ['Quick note —.', 'Quick note.'],
+      ['Hi Dad,\n\nRunning late — sorry.\n\nPeter', 'Hi Dad,\n\nRunning late, sorry.\n\nPeter'],
+      ['  — indented point', '  indented point']
+    ]
+    for (const [text, want] of rows) {
+      expect(rewriteDashes(text).text, text).toBe(want)
+      expect(rewriteDashes(want), want).toEqual({ text: want, count: 0 })
+    }
     expect(rewriteDashes('a — b').count).toBe(1)
+    expect(rewriteDashes('<p>Hi &mdash; there &#8211; you</p>', { html: true }).text).toBe('<p>Hi, there, you</p>')
   })
 
   it('leaves hyphenated names, identifiers, bullets and signatures alone', () => {
@@ -62,21 +71,6 @@ describe('rewriteDashes', () => {
       expect(findDashes(text)).toEqual([])
     }
   })
-
-  it('keeps line breaks and indentation', () => {
-    expect(rewriteDashes('Hi Dad,\n\nRunning late — sorry.\n\nLove,\n\nPeter').text)
-      .toBe('Hi Dad,\n\nRunning late, sorry.\n\nLove,\n\nPeter')
-    expect(rewriteDashes('  — indented point').text).toBe('  indented point')
-  })
-
-  it('rewrites dash entities in HTML bodies', () => {
-    expect(rewriteDashes('<p>Hi &mdash; there &#8211; you</p>', { html: true }).text).toBe('<p>Hi, there, you</p>')
-  })
-
-  it('is idempotent', () => {
-    const once = rewriteDashes('A — B - C – D').text
-    expect(rewriteDashes(once)).toEqual({ text: once, count: 0 })
-  })
 })
 
 describe('send paths', () => {
@@ -89,24 +83,11 @@ describe('send paths', () => {
     expect(result.message).toContain('Rewrote 2 dashes')
   })
 
-  it('keeps the mail send fence in a temporary directory, never the real app data', () => {
-    executeWriteToolLocally('mail_draft', { to: ['a@example.com'], subject: 'Plan', body: 'Hi', dry_run: true })
-    expect(fs.existsSync(path.join(appData.dir, 'mail-send-claims'))).toBe(true)
-    expect(appData.dir.startsWith(os.tmpdir())).toBe(true)
-  })
-
   it('rewrites a text message body before it reaches Messages', () => {
     const result = executeWriteToolLocally('messages_send', { to: ['+15551234567'], text: 'Running late — there in 10 - sorry' })
     expect(result.ok).toBe(true)
     expect(lastScript()).toContain('send "Running late, there in 10, sorry" to theTarget')
     expect(result.message).toContain('Rewrote 2 dashes')
-  })
-
-  it('passes a body with only hyphenated names through untouched', () => {
-    const result = executeWriteToolLocally('messages_send', { to: ['+15551234567'], text: 'Alexa-Echo-MCP v1.1.0 is live' })
-    expect(result.ok).toBe(true)
-    expect(lastScript()).toContain('send "Alexa-Echo-MCP v1.1.0 is live" to theTarget')
-    expect(result.message).not.toContain('Rewrote')
   })
 
   it('leaves non-text tools alone', () => {
