@@ -58,7 +58,7 @@ describe.skipIf(process.platform !== 'darwin')('try-apple-tools', () => {
     python(`
 import re
 text = tool.policy(Path('/scratch'), [Path('/pr')], [Path('/pr/tests')], Path('/real-home'))
-for rule in ('(deny file-write*)', '(deny network*)', '(deny mach-lookup)', '(deny signal)', '(deny system-sched)', '(deny appleevent-send)', '(deny lsopen)', '(deny file-read-data (subpath "/real-home"))',
+for rule in ('(deny file-write*)', '(deny network*)', '(deny mach-lookup)', '(deny signal)', '(deny system-sched)', '(deny appleevent-send)', '(deny lsopen)', '(deny file-read-data (subpath "/real-home") (subpath "/Volumes"))',
              '(deny file-read-data (subpath "/pr/tests"))', '(deny file-read-data (prefix "/private/tmp/apple-tools-cal-"))',
              '(deny process-exec (literal "/usr/bin/osascript"))', '(deny process-exec (subpath "/scratch/tmp"))'):
     assert rule in text, rule
@@ -66,6 +66,49 @@ assert re.findall(r'allow mach-lookup \\(([^)]*)\\)', text) == ['global-name "co
 assert '(deny file-write* (literal "/scratch/home"))' in text
 assert re.findall(r'allow file-write\\* \\(subpath "([^"]+)"\\)', text) == ['/scratch/home', '/scratch/tmp', '/scratch/log']
 `)
+  })
+
+  it('runs no filter a checkout config names while it reads that checkout', () => {
+    python(`
+import subprocess
+folder = Path(sys.argv[2])
+tree, ran = folder / 'filtered', folder / 'filter-ran'
+tree.mkdir()
+def git(*arguments):
+    subprocess.run(['git', '-C', str(tree), '-c', 'user.name=t', '-c', 'user.email=t@example.com', *arguments], check=True, capture_output=True)
+git('init', '-q')
+(tree / 'file.txt').write_text('one')
+git('add', '.')
+git('commit', '-qm', 'one')
+(tree / '.git/info/attributes').write_text('* filter=odd=name\\n')
+for key in ('clean', 'smudge'):
+    git('config', f'filter.odd=name.{key}', f"sh -c 'touch {ran}; cat'")
+git('config', 'filter.odd=name.required', 'true')
+(tree / 'file.txt').write_text('two')
+assert 'uncommitted' in tool.tree_name(tree)
+tool.clean_copy(tree, 'HEAD', folder, folder / 'no-modules')
+assert not ran.exists(), 'a filter ran'
+`, dir)
+  })
+
+  it('says when the throwaway folder stays behind, and ends a Ctrl-C with one line', () => {
+    python(`
+import contextlib, io, os
+folder = Path(sys.argv[2]) / 'stuck'
+(folder / 'sealed/inside').mkdir(parents=True)
+os.chmod(folder / 'sealed', 0)
+said = tool.removal_problem(folder)
+os.chmod(folder / 'sealed', 0o700)
+assert str(folder) in said
+assert tool.removal_problem(folder) is None
+def interrupted(*given):
+    raise KeyboardInterrupt
+tool.try_checkout = interrupted
+errors = io.StringIO()
+with contextlib.redirect_stderr(errors):
+    assert tool.main(['checkout', '--scenario', 'wrong-calls']) == 130
+assert errors.getvalue() == 'try-apple-tools: stopped by Ctrl-C\\n'
+`, dir)
   })
 
   it('refuses a throwaway home inside the real home', () => {

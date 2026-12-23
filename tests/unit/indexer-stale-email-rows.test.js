@@ -81,6 +81,27 @@ describe('stale email rows after Mail moves its folders', () => {
     expect(result).toMatchObject({ indexed: 4, added: 4 })
   })
 
+  it('lets timers such as the lock heartbeat run while it checks indexed files slowly', async () => {
+    const realStat = fs.statSync.bind(fs)
+    let stats = 0
+    let statsWhenTimerRan = null
+    const slow = vi.spyOn(fs, 'statSync').mockImplementation((file, ...rest) => {
+      if (String(file).endsWith('.emlx')) {
+        if (++stats === 1) setTimeout(() => { statsWhenTimerRan = stats }, 0)
+        const until = Date.now() + 150
+        while (Date.now() < until);
+      }
+      return realStat(file, ...rest)
+    })
+    try {
+      await indexer.indexEmails()
+    } finally {
+      slow.mockRestore()
+    }
+    expect(stats).toBe(4)
+    expect(statsWhenTimerRan).toBeLessThan(4)
+  })
+
   it('re-paths moved mail without re-embedding, drops deleted mail, and indexes old relocated files', async () => {
     const before = new Map((await rows()).map(r => [r.messageId, Array.from(r.vector)]))
 
