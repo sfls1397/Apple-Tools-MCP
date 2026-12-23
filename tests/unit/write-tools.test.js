@@ -4,9 +4,11 @@ import { fileURLToPath } from 'url'
 import {
   needsHostTccAdvice,
   MAIL_TCC_GUIDANCE,
+  MAIL_APP_NOT_RUNNING_GUIDANCE,
   MAIL_SEND_TIMEOUT_GUIDANCE,
   MAIL_ACCESSIBILITY_GUIDANCE,
   MAIL_GUI_SCRIPTING_GUIDANCE,
+  SYSTEM_EVENTS_STICKY_DENY_GUIDANCE,
   CONTACTS_TCC_GUIDANCE,
   CONTACTS_APP_NOT_RUNNING_GUIDANCE,
   CALENDAR_TCC_GUIDANCE,
@@ -34,7 +36,11 @@ import {
   buildUnjunkScript,
   resolveMailMessageId,
   probeMailAutomation,
+  buildMailAutomationProbeScript,
+  MAIL_BULK_TRASH_BUDGET_SEC,
   probeSystemEventsAutomation,
+  buildSystemEventsProbeScript,
+  buildSystemEventsAutomationProbeScript,
   buildComposeScript,
   buildReplyScript,
   buildForwardScript,
@@ -44,6 +50,7 @@ import {
   MAIL_BODY_FOCUS_TRIES,
   MAIL_BODY_START_KEY_CODE,
   MAIL_COMPOSE_TITLE_MARKER_MAX,
+  MAIL_COMPOSE_TOP_UI_MAX,
   DISPLAY_WAKE_SECONDS,
   MAIL_COMPOSE_TIMEOUT_MS,
   MAIL_FIND_TIMEOUT_MS,
@@ -61,7 +68,7 @@ import {
   sentVerifyClock,
   resetSentVerifyClock
 } from '../../lib/mailWrite.js'
-import { messagesSend, probeMessagesAutomation } from '../../lib/messagesWrite.js'
+import { messagesSend, probeMessagesAutomation, buildMessagesAutomationProbeScript } from '../../lib/messagesWrite.js'
 import {
   calendarAdd,
   calendarEdit,
@@ -69,6 +76,7 @@ import {
   calendarRsvp,
   calendarListCalendars,
   probeCalendarAutomation,
+  buildCalendarAutomationProbeScript,
   buildRecurrenceRule,
   validateAlerts,
   defaultEndParts
@@ -79,6 +87,7 @@ import {
   contactsEdit,
   contactsRemove,
   probeContactsAutomation,
+  buildContactsAutomationProbeScript,
   buildContactsProbeCleanupScript,
   ensureContactsAppReady,
   CONTACTS_READY_BUDGET_MS
@@ -162,6 +171,8 @@ function mockContactsAppleScript(writeOutput = '') {
   })
 }
 
+const noOpen = { openApp: () => {} }
+
 function inOrder(script, from, ...needles) {
   let at = script.indexOf(from)
   expect(at, from).toBeGreaterThan(-1)
@@ -184,32 +195,58 @@ describe('mail_send', () => {
     const verify = firstVerifyScript()
     expect(verify).toContain('subj is "Status"')
     expect(verify).toContain('peter@example.com')
+
+    osascript.mockClear()
+    mailCompose({ to: ['peter@example.com'], body: 'Hello' }, { draft: true })
+    expect(firstScript()).toContain('atmFillMailBody("Hello", "Hello", "New Message", newMessage, true)')
   })
 
   it('proves focus is in the body before pasting, and deletes the draft rather than send a misfilled one', () => {
     const handler = buildMailBodyPasteHandler()
+    inOrder(handler, 'on atmFocusedElement()',
+      'value of attribute "AXFocusedUIElement"',
+      'return first UI element whose focused is true',
+      'on atmAxFocusedValue()',
+      'set fe to my atmFocusedElement()',
+      'on atmTopElemBits',
+      'value of attribute "AXTitle" of atmEl',
+      'on atmTopElemExactTitle',
+      'set atmAxTitle to (value of attribute "AXTitle" of atmEl as string)',
+      'on atmAxValueIsRecipientToken',
+      'set atmTok to character id')
     inOrder(handler, 'on atmFillMailBody',
+      'my atmStopScreenSaver()',
+      'set frontmost to true',
+      'my atmStopScreenSaver()',
+      `if atmCount > ${MAIL_COMPOSE_TOP_UI_MAX} then set atmCount to ${MAIL_COMPOSE_TOP_UI_MAX}`,
       'entire contents of atmWin',
       'if (role of atmEl as string) is "AXWebArea" then',
       `repeat ${MAIL_BODY_FOCUS_TRIES} times`,
+      'set atmBodyPos to position of atmBody',
       'set focused of atmBody to true',
+      'atmFh is atmBh then exit repeat',
       'if atmFocRole is not "AXWebArea" then error "BODY_FOCUS_UNPROVEN"',
       'keystroke "a" using command down',
       'keystroke "v" using command down')
     expect(handler).toContain('if running of screen saver preferences then stop current screen saver')
     expect(handler).toContain('atmWin is missing value and atmSeWindowCount is 0 then error "DISPLAY_ASLEEP_GUI_UNAVAILABLE"')
+    expect(handler).toContain('if atmTitle is atmMarker then return true')
     expect(handler).toContain(`if (length of atmMarker) >= ${MAIL_COMPOSE_TITLE_MARKER_MAX} and atmTitle starts with atmMarker then return true`)
+    expect(handler).toContain('if my atmTitleMatches(atmAxTitle, atmMarker) then return true')
 
     const compose = buildComposeScript({ to: ['a@example.com'], cc: [], bcc: [], subject: 'Status', body: 'All good', send: true })
     inOrder(compose, 'make new outgoing message', 'atmFillMailBody', 'delete newMessage', 'send newMessage')
-    for (const recipients of ['to', 'cc', 'bcc']) {
-      expect(compose).toContain(`count of ${recipients} recipients of newMessage`)
+    for (const check of ['count of to recipients of newMessage) is not 1', 'count of cc recipients of newMessage) is not 0', 'count of bcc recipients of newMessage) is not 0', 'subject of newMessage as string) is not "Status"']) {
+      expect(compose).toContain(`if (${check} then error "BODY_PASTE_MISDIRECTED"`)
     }
 
     const reply = buildReplyScript({ messageId: 'abc@example.com', body: 'Thanks', replyAll: false, sendNow: true })
     const forward = buildForwardScript({ messageId: 'abc@example.com', to: ['a@example.com'], body: 'FYI', sendNow: true })
     inOrder(reply, 'atmFillMailBody("Thanks\\n"', 'delete theReply', 'send theReply')
     inOrder(reply, 'if replaceBody then', 'keystroke "a" using command down', `key code ${MAIL_BODY_START_KEY_CODE} using command down`, 'keystroke "v" using command down')
+    for (const [script, needle] of [[compose, 'All good'], [reply, 'Thanks'], [forward, 'FYI']]) {
+      expect(script).toContain(`if atmAxVal does not contain "${needle}" then error "BODY_PASTE_MISDIRECTED"`)
+    }
     for (const script of [compose, reply, forward]) {
       expect(script).not.toContain('set content')
       expect(script).not.toMatch(/content:/)
@@ -228,7 +265,10 @@ describe('mail_send', () => {
     for (const args of [two, { to: ['a@example.com'], cc: ['b@example.com'], subject: 'Hi', body: 'Hello' }, { ...ONE, dry_run: true }]) {
       const result = mailCompose(args)
       expect(result, JSON.stringify(args)).toMatchObject({ ok: false, planned: true, delivered: false, mailbox: null })
-      expect(mcpWriteResult(result).isError).toBe(true)
+      expect(mcpWriteResult(result)).toEqual({ content: [{ type: 'text', text: result.message }], isError: true })
+      for (const address of [...args.to, ...(args.cc || [])]) {
+        expect(result.message).toContain(address)
+      }
     }
     expect(osascript).not.toHaveBeenCalled()
     expect(mailCompose({ ...two, confirm: true })).toMatchObject({ ok: true, delivered: true })
@@ -274,12 +314,13 @@ describe('mail_send', () => {
       ['BODY_FOCUS_FAILED', 'could not be moved into the message body'],
       ['BODY_FOCUS_UNPROVEN', 'focus proof failed'],
       ['DISPLAY_ASLEEP_GUI_UNAVAILABLE', 'display is asleep'],
+      ["Mail got an error: Application isn't running. (-600)", MAIL_APP_NOT_RUNNING_GUIDANCE],
       ['Mail got an error: secret body text here', 'mail_send failed']
     ]
     for (const [error, fact] of rows) {
       throwAfterSeProbe(error)
       const result = mailCompose({ ...ONE, body: 'secret body text here' })
-      expect(result, error).toMatchObject({ ok: false, delivered: false })
+      expect(result, error).toMatchObject({ ok: false, delivered: false, mailbox: null })
       expect(result.message, error).toContain(fact)
       expect(result.message, error).not.toContain('secret body text here')
       expect(result.message, error).not.toContain(MAIL_TCC_GUIDANCE)
@@ -310,7 +351,8 @@ describe('mail_send', () => {
     const calls = [
       () => mailCompose({ ...ONE, body: 'Thanks' }, { indexerMode: true }),
       () => mailCompose({ ...ONE, body: 'Thanks' }, { indexerMode: false, draft: true }),
-      () => mailReply({ message_id: 'abc@example.com', body: 'Thanks' }, { indexerMode: true })
+      () => mailReply({ message_id: 'abc@example.com', body: 'Thanks' }, { indexerMode: true }),
+      () => mailForward({ message_id: 'abc@example.com', to: ['c@example.com'], body: 'Thanks' }, { indexerMode: true })
     ]
     for (const call of calls) {
       alwaysThrow(HANG)
@@ -321,9 +363,12 @@ describe('mail_send', () => {
       expect(result.message).not.toContain('Thanks')
       expect(osascript).toHaveBeenCalledTimes(1)
     }
+    throwAfterSeProbe('GUI_SCRIPTING_UNAVAILABLE')
+    expect(mailCompose(ONE, { indexerMode: true })).toMatchObject({ ok: false, unsupported: true })
   })
 
   it('reports a hung Mail call as a timeout to Sent-check, never as a permission denial', () => {
+    expect(MAIL_SEND_TIMEOUT_GUIDANCE).toContain('Check Sent (and Outbox) for this send before retrying')
     const rows = [
       ['mail_send', () => hangUnlessVerify('NOT_FOUND'), () => mailCompose(ONE)],
       ['mail_draft', () => hangUnlessVerify('NOT_FOUND'), () => mailCompose(ONE, { draft: true })],
@@ -373,6 +418,9 @@ describe('mail_send', () => {
     const queued = mailCompose(ONE)
     expect(queued).toMatchObject({ ok: true, delivered: false, mailbox: 'outbox' })
     expect(mcpWriteResult(queued).isError).toBeUndefined()
+    expect(queued.message).toContain('queued in Outbox')
+    expect(queued.message).toContain('to: a@example.com subject: Hi mailbox: outbox delivery: outbox')
+    expect(firstVerifyScript()).not.toContain('is "OK"')
 
     osascript.mockReset()
     osascript.mockImplementation((script) => (isMailSentVerifyScript(script) ? 'NOT_FOUND' : 'atm-compose-id.123@example.com'))
@@ -418,6 +466,10 @@ describe('Sent verification', () => {
     const bySubject = buildFindSentByRecipientAndSubjectScript('test', ['a@example.com'], 'abc@host')
     expect(bySubject).toContain('subj is "test"')
     expect(bySubject).toContain('hitId and hitTo')
+    for (const script of [byReply, byForward, bySubject]) {
+      inOrder(script, 'set boxes to {}', 'set end of boxes to outbox', 'repeat with boxRef in boxes')
+    }
+    expect(byReply).toContain('set src to source of msg')
 
     expect(recoverIfInSent({ subject: 'test' })).toBeNull()
     expect(osascript).not.toHaveBeenCalled()
@@ -426,6 +478,7 @@ describe('Sent verification', () => {
   it('polls until Sent appears and stops before the client deadline', () => {
     osascript.mockImplementationOnce(() => 'NOT_FOUND').mockImplementationOnce(() => 'SENT')
     expect(verifyQueuedMessage({ subject: 'Hi', to: ['a@example.com'] })).toEqual({ found: true, mailbox: 'sent' })
+    expect(osascript).toHaveBeenCalledTimes(2)
 
     const start = 1_000_000
     let t = start
@@ -446,13 +499,13 @@ describe('Sent verification', () => {
 describe('mail_reply, mail_forward and mail_draft', () => {
   it('replies above the quote and forwards with or without a note', () => {
     const body = 'Hi,\n\n---\nTXID: 0xabc123def456'
-    expect(mailReply({ message_id: '<abc@example.com>', body }).ok).toBe(true)
+    expect(mailReply({ message_id: '<abc@example.com>', body }).message).toContain('mail_reply: reply sent ')
     expect(firstScript()).toContain('atmFindMessage("abc@example.com")')
     expect(firstScript()).toContain('reply theMessage with opening window without reply to all')
     expect(firstScript()).toContain('atmFillMailBody("Hi,\\n\\n---\\nTXID: 0xabc123def456\\n", "Hi,", atmTitleMarker, theReply, false)')
 
     osascript.mockClear()
-    expect(mailForward({ message_id: 'abc@example.com', to: ['c@example.com'], body: 'FYI' }).ok).toBe(true)
+    expect(mailForward({ message_id: 'abc@example.com', to: ['c@example.com'], body: 'FYI' }).message).toContain('mail_forward: forwarded ')
     expect(firstScript()).toContain('address:"c@example.com"')
     expect(firstScript()).toContain('atmFillMailBody("FYI\\n", "FYI", atmTitleMarker, theForward, false)')
 
@@ -472,8 +525,17 @@ describe('mail_reply, mail_forward and mail_draft', () => {
   it('saves a draft to several recipients without sending or asking to confirm', () => {
     const result = mailCompose({ to: ['a@example.com', 'b@example.com'], subject: 'Hi', body: 'Hello' }, { draft: true })
     expect(result.ok).toBe(true)
+    expect(result.message).toContain('mail_draft: draft saved to Drafts.')
     expect(lastScript()).toContain('save newMessage')
     expect(lastScript()).not.toContain('send newMessage')
+
+    osascript.mockClear()
+    expect(mailReply({ message_id: 'abc@example.com', body: 'Thanks', save_as_draft: true }).message).toContain('mail_reply: reply saved to Drafts.')
+    expect(lastScript()).toContain('save theReply')
+    expect(lastScript()).not.toContain('send theReply')
+    expect(mailForward({ message_id: 'abc@example.com', to: ['c@example.com'], body: 'FYI', save_as_draft: true }).message).toContain('mail_forward: forward saved to Drafts.')
+    expect(lastScript()).toContain('save theForward')
+    expect(lastScript()).not.toContain('send theForward')
   })
 
   it('reads a Message-ID only from an .emlx inside the Mail folder', () => {
@@ -493,10 +555,11 @@ describe('mail_mark, mail_archive and mail_trash', () => {
     expect(lastScript()).toContain('set read status of theMessage to true')
     expect(mailArchive({ message_id: 'abc@example.com' }).ok).toBe(true)
     expect(lastScript()).toContain('mailbox "Archive" of acct')
+    expect(lastScript()).toContain('set mailbox of theMessage to targetBox')
 
     osascript.mockClear()
     expect(mailMark({ message_id: 'abc@example.com', status: 'starred' }).ok).toBe(false)
-    expect(mailTrash({ message_id: 'abc@example.com' })).toMatchObject({ planned: true })
+    expect(mailTrash({ message_id: 'abc@example.com' })).toMatchObject({ planned: true, message: expect.stringContaining('abc@example.com') })
     expect(osascript).not.toHaveBeenCalled()
     expect(mailTrash({ message_id: 'abc@example.com', confirm: true }).ok).toBe(true)
     expect(lastScript()).toContain('mailbox "Trash" of acct')
@@ -521,14 +584,16 @@ describe('bulk mail_trash and mail_unjunk', () => {
     expect(mailUnjunk({ message_ids: ['c1@relay.example'], dry_run: true }, { locate: junk }).planned).toBe(true)
 
     const tooMany = Array.from({ length: 501 }, (_, i) => `m${i}@example.com`)
+    const unused = locateOf([])
     for (const tool of [mailTrashMany, mailUnjunk]) {
-      for (const message_ids of [[], tooMany, ['has space@example.com']]) {
-        expect(tool({ message_ids, confirm: true }).ok).toBe(false)
+      for (const [message_ids, fact] of [[[], 'message_ids is empty'], [tooMany, 'at most 500'], [['a@b.c', 'has space@example.com'], 'invalid RFC822 Message-ID']]) {
+        expect(tool({ message_ids, confirm: true }, { locate: unused }).message).toContain(fact)
       }
     }
     expect(mailTrash({ message_ids: ['a@b.c'], message_id: 'a@b.c', confirm: true }).message).toContain('not both')
     expect(mailUnjunk({ message_id: 'a@b.c' }).ok).toBe(false)
-    expect(mailUnjunk({ message_ids: ['a@b.c'], from_name_contains: 'x'.repeat(301) }).ok).toBe(false)
+    expect(mailUnjunk({ message_ids: ['a@b.c'], from_name_contains: 'x'.repeat(301) }, { locate: unused }).message).toContain('from_name_contains is longer')
+    expect(unused).not.toHaveBeenCalled()
     expect(osascript).not.toHaveBeenCalled()
   })
 
@@ -539,6 +604,8 @@ describe('bulk mail_trash and mail_unjunk', () => {
     expect(trashed.message).toContain('moved 2 of 2 copies to Trash')
     expect(lastScript()).toContain('if (message id of msg) is not mid then return "mismatch"')
     expect(lastScript()).toContain(`{"${ACCT}", "Sent Messages", 10, "a1@example.com"}`)
+    expect(lastScript()).toContain(`((current date) - atmStart) > ${MAIL_BULK_TRASH_BUDGET_SEC} then`)
+    expect(lastScript()).toContain('set hits to (messages of (mailbox boxPath of acct) whose id is rid)')
     expect(lastScript()).not.toMatch(/\bdelete msg\b/)
 
     osascript.mockImplementation(() => '19\tmoved\n')
@@ -547,6 +614,7 @@ describe('bulk mail_trash and mail_unjunk', () => {
     expect(rescued.ok).toBe(true)
     expect(rescued.message).toContain('not_in_junk: 1')
     const script = lastScript()
+    expect(script).toContain('set hits to (messages of (mailbox boxPath of acct) whose id is rid)')
     expect(script).toContain(`{"${ACCT}", "Junk", 19, "c1@relay.example"}`)
     expect(script).not.toContain(', 21,')
     expect(script).not.toContain(', 30,')
@@ -577,7 +645,7 @@ describe('bulk mail_trash and mail_unjunk', () => {
     osascript.mockImplementation(() => '1\tmoved\r2\tname_mismatch\r3\tmissing\r4\terror -1728\r')
     const rescued = mailUnjunk({ message_ids: fiveIds, from_name_contains: 'via Cloaked' }, { locate: five('Junk', 'junk') })
     expect(rescued.ok).toBe(false)
-    for (const fact of ['moved: 1', 'name_mismatch: 1', 'stale: 1', 'remaining: 1', 'failed: 1']) {
+    for (const fact of ['moved: 1', 'name_mismatch: 1', 'stale: 1', 'remaining: 1', 'failed: 1', 'failure_reasons: error -1728']) {
       expect(rescued.message).toContain(fact)
     }
   })
@@ -596,6 +664,7 @@ describe('bulk mail_trash and mail_unjunk', () => {
   it('escapes mailbox paths and refuses a non-integer id in the move scripts', () => {
     expect(buildBulkTrashScript([copy(7, 'x@example.com', 'Work/"Q4"', 'other')], { budgetSec: 20 })).toContain('"Work/\\"Q4\\""')
     for (const build of [buildBulkTrashScript, buildUnjunkScript]) {
+      expect(build([copy(7, 'x@example.com')], { budgetSec: 20 })).toContain('((current date) - atmStart) > 20 then')
       expect(() => build([copy('7; do shell script "x"', 'x@example.com')])).toThrow('id must be an integer')
     }
   })
@@ -606,7 +675,7 @@ describe('messages_send', () => {
 
   it('sends text and an attachment to one handle', () => {
     const file = path.join(root, 'package.json')
-    expect(messagesSend({ to: ['+15551234567'], text: 'On my way', attachment_path: file }).ok).toBe(true)
+    expect(messagesSend({ to: ['+15551234567'], text: 'On my way', attachment_path: file }).message).toContain('to: +15551234567')
     expect(lastScript()).toContain('participant "+15551234567"')
     expect(lastScript()).toContain('send "On my way" to theTarget')
     expect(lastScript()).toContain(`send (POSIX file "${file}") to theTarget`)
@@ -620,8 +689,8 @@ describe('messages_send', () => {
     const rows = [
       [{ to: ['not a phone'], text: 'hi' }],
       [{ to: ['+15551234567'] }],
-      [{ to: ['+15551234567'], attachment_path: '/tmp/definitely-not-here-93812.png' }],
-      [{ to: ['+15551234567'], attachment_path: 'relative/file.png' }],
+      [{ to: ['+15551234567'], text: 'hi', attachment_path: '/tmp/definitely-not-here-93812.png' }],
+      [{ to: ['+15551234567'], text: 'hi', attachment_path: 'relative/file.png' }],
       [{ to: ['+15551234567', 'peter@example.com'], text: 'hi' }],
       [{ chat_id: 'iMessage;+;chat999', text: 'hi' }, chats([])],
       [{ chat_id: 'iMessage;+;chat1', text: 'hi' }, chats([{ guid: 'iMessage;+;chat1', displayName: 'Family', participantCount: 4 }])],
@@ -635,6 +704,7 @@ describe('messages_send', () => {
 
   it('sends to a group chat once confirmed', () => {
     const deps = chats([{ guid: 'iMessage;+;chat1', displayName: 'Family', participantCount: 4 }])
+    expect(messagesSend({ chat_id: 'iMessage;+;chat1', text: 'hi' }, deps).message).toContain('chat "Family" (4 participants)')
     expect(messagesSend({ chat_id: 'iMessage;+;chat1', text: 'hi', confirm: true }, deps).ok).toBe(true)
     expect(lastScript()).toContain('chat id "iMessage;+;chat1"')
   })
@@ -644,8 +714,18 @@ describe('Automation probes', () => {
   it('pass when the app answers and report a hang or a deny as such', () => {
     mockContactsAppleScript('')
     for (const probe of [probeMailAutomation, probeMessagesAutomation, probeContactsAutomation, probeCalendarAutomation, probeSystemEventsAutomation]) {
-      expect(probe().ok, probe.name).toBe(true)
+      expect(probe(noOpen).ok, probe.name).toBe(true)
     }
+    inOrder(buildSystemEventsProbeScript(), 'set atmName to name', 'set atmUi to UI elements enabled')
+    inOrder(buildSystemEventsAutomationProbeScript(), 'tell application "System Events"', 'tell process "System Events"', 'set atmPid to unix id', 'count of UI elements', 'set atmUi to UI elements enabled')
+    inOrder(buildMailAutomationProbeScript(), 'make new outgoing message', 'delete probe')
+    expect(buildMailAutomationProbeScript()).not.toContain('send ')
+    inOrder(buildContactsAutomationProbeScript(), 'make new person', 'delete probe', 'save')
+    inOrder(buildCalendarAutomationProbeScript(), 'tell application "Calendar"', 'get name of every calendar')
+    inOrder(buildMessagesAutomationProbeScript(), 'tell application "Messages"', 'repeat with acc in accounts', 'get service type of acc')
+    osascript.mockClear()
+    probeContactsAutomation(noOpen)
+    expect(lastScript()).toBe(buildContactsProbeCleanupScript())
     for (const probe of [probeMessagesAutomation, probeCalendarAutomation, probeSystemEventsAutomation]) {
       alwaysThrow(HANG)
       expect(probe(), probe.name).toMatchObject({ ok: false, kind: 'timeout' })
@@ -655,10 +735,13 @@ describe('Automation probes', () => {
       if (/to launch|to get name/.test(script)) return 'Contacts'
       throw new Error(HANG)
     })
-    expect(probeContactsAutomation()).toMatchObject({ ok: false, kind: 'timeout' })
+    expect(probeContactsAutomation(noOpen)).toMatchObject({ ok: false, kind: 'timeout' })
     alwaysThrow('not authorized to send Apple events (-1743)')
     expect(probeSystemEventsAutomation()).toMatchObject({ ok: false, kind: 'tcc' })
     expect(probeSystemEventsAutomation().message).toContain(MAIL_GUI_SCRIPTING_GUIDANCE)
+    expect(probeSystemEventsAutomation().message).toContain(SYSTEM_EVENTS_STICKY_DENY_GUIDANCE)
+    alwaysThrow('GUI_SCRIPTING_UNAVAILABLE')
+    expect(probeSystemEventsAutomation()).toMatchObject({ ok: false, kind: 'tcc' })
     expect(buildContactsProbeCleanupScript()).toContain('every person whose first name is "ATM"')
     expect(buildContactsProbeCleanupScript()).toContain('Permissions Probe')
   })
@@ -673,26 +756,32 @@ describe('calendar_add', () => {
     const script = lastScript()
     expect(script).toContain('atmMakeDate(2026, 9, 21, 9, 0)')
     expect(script).toContain('if (name of cal) is "Work"')
+    expect(script).toContain('set newEvent to make new event with properties {summary:"Standup"')
+    expect(result.message).toContain('title: Standup')
     expect(script).toContain('set recurrence of newEvent to "FREQ=WEEKLY;BYDAY=MO"')
     expect(script).toContain('trigger interval:-10')
   })
 
   it('creates a single or all-day event through EventKit and returns both ids', () => {
-    osascript.mockReturnValue('EVT-1<<>>EK-1')
+    osascript.mockReturnValue('EVT-1<<>>EK-1<<>>Home')
     for (const args of [{ start: '2026-09-21 09:00', end: '2026-09-21 10:00' }, { start: '2026-09-21' }]) {
       const result = calendarAdd({ calendar_name: 'Work', title: 'Offsite', ...args })
       expect(result.ok).toBe(true)
       expect(result.message).toContain('EVT-1')
-      expect(result.message).toContain('eventkit_id: EK-1')
+      expect(result.message).toContain('eventkit_id: EK-1 calendar: Home via: EventKit title: Offsite')
       expect(osascript.mock.calls.at(-1)[1]).toMatchObject({ language: 'JavaScript' })
     }
-    expect(lastScript()).toContain('var allDay = true')
+    for (const line of ['var allDay = true', 'event.allDay = allDay', 'function identifierOf', 'c.calendarIdentifier', 'var unwrapped = ObjC.unwrap(value);', 'store.defaultCalendarForNewEvents', 'writables.length === 1']) {
+      expect(lastScript()).toContain(line)
+    }
+    expect(lastScript()).toContain('store.saveEventSpanCommitError(event, $.EKSpanThisEvent, true, err)')
   })
 
   it('does not create a second copy in Calendar.app when EventKit create fails', () => {
     alwaysThrow('EVENTKIT_SAVE_FAILED: boom')
     const result = calendarAdd({ calendar_name: 'Work', title: 'x', start: '2026-09-21 09:00', end: '2026-09-21 10:00' })
     expect(result.ok).toBe(false)
+    expect(result.message).toContain('calendar_add failed')
     expect(result.message).toContain('EVENTKIT_SAVE_FAILED')
     expect(osascript).toHaveBeenCalledTimes(1)
   })
@@ -751,19 +840,24 @@ describe('calendar_edit, calendar_remove, calendar_rsvp and calendar_list_calend
       },
       close() {}
     })
-    expect(calendarAdd({ calendar_name: 'Calendar', title: 'ATM smoke', start: '2026-09-21 09:00', end: '2026-09-21 10:00' }).message).toContain(`eventkit_id: ${EK_ID}`)
-    expect(calendarEdit({ ...event, title: 'Edited' }).ok).toBe(true)
-    expect(calendarRemove({ ...event, confirm: true }).ok).toBe(true)
+    const added = calendarAdd({ calendar_name: 'Calendar', title: 'ATM smoke', start: '2026-09-21 09:00', end: '2026-09-21 10:00' })
+    expect(added.ok).toBe(true)
+    expect(added.message).toContain(`eventkit_id: ${EK_ID} calendar: Calendar via: EventKit`)
+    expect(calendarEdit({ ...event, title: 'Edited' })).toMatchObject({ ok: true, message: expect.stringContaining(`event_id: ${event.event_id} eventkit_id: ${EK_ID} via: EventKit`) })
+    expect(calendarRemove({ ...event, confirm: true })).toMatchObject({ ok: true, message: expect.stringContaining('via: EventKit') })
     expect(calls.map((c) => c.op)).toEqual(['create', 'update', 'remove'])
     expect(calls[1].ids).toContain(EK_ID)
     expect(calls[2].ids).toContain(EK_ID)
+    for (const call of [calls[1], calls[2]]) {
+      expect(call.ids).toContain(EK_ID.split(':')[0])
+    }
     expect(osascript).not.toHaveBeenCalled()
   })
 
   it('uses EventKit alone when given an eventkit_id, even when it fails', () => {
     osascript.mockReturnValue('1')
     expect(calendarEdit({ ...event, title: 'Edited' }).ok).toBe(true)
-    expect(lastScript()).toContain(EK_ID)
+    expect(lastScript()).toContain(`var ids = ${JSON.stringify([EK_ID, event.event_id, EK_ID.split(':')[0]])};`)
     for (const call of [() => calendarEdit({ ...event, title: 'Edited' }), () => calendarRemove({ ...event, confirm: true })]) {
       alwaysThrow('EVENTKIT_NOT_FOUND status=4 writeOnly tried=9B7A:7F95')
       const result = call()
@@ -783,6 +877,9 @@ describe('calendar_edit, calendar_remove, calendar_rsvp and calendar_list_calend
     })
     const result = calendarRemove({ event_id: 'EVT-UID-1', confirm: true })
     expect(result.ok).toBe(true)
+    expect(result.message).toContain('event_id: EVT-UID-1 via: EventKit')
+    expect(lastScript()).toContain('var ids = ["EVT-UID-1"];')
+    expect(lastScript()).toContain('throw new Error("EVENTKIT_NOT_FOUND status="')
     expect(lastScript()).toContain('removeEventSpanCommitError')
     expect(osascript).toHaveBeenCalledTimes(1)
   })
@@ -809,6 +906,7 @@ describe('calendar_edit, calendar_remove, calendar_rsvp and calendar_list_calend
       expect(result, error).toMatchObject({ ok: false, suppressTccAdvice: suppressed })
       expect(result.message, error).toContain(fact)
       expect(result.message, error).toContain(code)
+      expect(result.message, error).toContain('EventKit ')
     }
   })
 
@@ -818,17 +916,22 @@ describe('calendar_edit, calendar_remove, calendar_rsvp and calendar_list_calend
     expect(lastScript()).toContain('set participation status of theAttendee to tentative')
     expect(calendarRsvp({ event_id: 'EVT-UID-1', response: 'maybe' }).ok).toBe(false)
     alwaysThrow('script error: RSVP_NOT_SUPPORTED: cannot set')
-    expect(calendarRsvp({ event_id: 'EVT-UID-1', response: 'accept' }).message).toContain('answer the invitation in Calendar directly')
+    expect(calendarRsvp({ event_id: 'EVT-UID-1', response: 'accept' })).toMatchObject({ ok: false, message: expect.stringContaining('answer the invitation in Calendar directly') })
   })
 
   it('lists calendars with writability, from EventKit when Calendar.app is closed', () => {
-    osascript.mockReturnValue('Work<<>>yes|||Holidays<<>>no')
-    expect(calendarListCalendars().calendars).toEqual([{ name: 'Work', writable: true }, { name: 'Holidays', writable: false }])
+    osascript.mockImplementation((script) => (String(script).includes('EKEventStore') ? 'Work<<>>yes<<>>yes<<>>0<<>>On My Mac' : 'Work<<>>yes|||Holidays<<>>no'))
+    const listed = calendarListCalendars()
+    expect(listed.ok).toBe(true)
+    expect(listed.calendars).toMatchObject([{ name: 'Work', writable: true, local: true }, { name: 'Holidays', writable: false, local: false }])
+    expect(listed.message).toContain('• Work (On My Mac)\n• Holidays (read-only)')
     osascript.mockImplementation((script) => {
       if (String(script).includes('EKEventStore')) return 'Home<<>>yes<<>>yes<<>>0<<>>On My Mac'
       throw new Error("Application isn't running. (-600)")
     })
-    expect(calendarListCalendars().calendars[0].name).toBe('Home')
+    expect(calendarListCalendars().calendars).toEqual([{ name: 'Home', writable: true, local: true, sourceType: 0, source: 'On My Mac' }])
+    expect(calendarListCalendars().message).toContain('• Home (On My Mac)')
+    expect(lastScript()).toContain('throw new Error("EVENTKIT_LIST_FAILED: " + listError);')
     osascript.mockImplementation((script) => {
       if (String(script).includes('EKEventStore')) return ''
       throw new Error('Not authorized to send Apple events to Calendar. (-1743)')
@@ -842,25 +945,25 @@ describe('calendar_edit, calendar_remove, calendar_rsvp and calendar_list_calend
 describe('contacts writes', () => {
   it('creates and edits a contact', () => {
     mockContactsAppleScript('ABCD-1234:ABPerson')
-    const added = contactsAdd({ first_name: 'Ada', last_name: 'Lovelace', emails: ['ada@example.com'], phones: ['+15551234567'] })
+    const added = contactsAdd({ first_name: 'Ada', last_name: 'Lovelace', emails: ['ada@example.com'], phones: ['+15551234567'] }, noOpen)
     expect(added.ok).toBe(true)
     expect(added.message).toContain('ABCD-1234:ABPerson')
     for (const needle of ['first name:"Ada"', 'value:"ada@example.com"', 'value:"+15551234567"', 'save']) {
       expect(lastScript()).toContain(needle)
     }
-    expect(contactsEdit({ contact_id: 'ABCD-1234:ABPerson', organization: 'Analytical Engines' }).ok).toBe(true)
+    expect(contactsEdit({ contact_id: 'ABCD-1234:ABPerson', organization: 'Analytical Engines' }, noOpen).ok).toBe(true)
     expect(lastScript()).toContain('set organization of thePerson to "Analytical Engines"')
   })
 
   it('refuses a nameless or badly addressed contact and asks before removing anything', () => {
-    for (const result of [contactsAdd({ emails: ['ada@example.com'] }), contactsAdd({ first_name: 'Ada', emails: ['nope'] }), contactsRemove({})]) {
+    for (const result of [contactsAdd({ emails: ['ada@example.com'] }), contactsAdd({ first_name: 'Ada', emails: ['nope'] }), contactsRemove({ confirm: true })]) {
       expect(result.ok).toBe(false)
     }
     expect(contactsEdit({ contact_id: 'ABCD-1234:ABPerson', replace_emails: true }).planned).toBe(true)
     expect(contactsRemove({ contact_id: 'ABCD-1234:ABPerson' }).planned).toBe(true)
     expect(osascript).not.toHaveBeenCalled()
     mockContactsAppleScript('Ada Lovelace')
-    expect(contactsRemove({ contact_id: 'ABCD-1234:ABPerson', confirm: true }).ok).toBe(true)
+    expect(contactsRemove({ contact_id: 'ABCD-1234:ABPerson', confirm: true }, noOpen).ok).toBe(true)
     expect(lastScript()).toContain('delete thePerson')
   })
 
@@ -909,6 +1012,7 @@ describe('contacts writes', () => {
 
   it('reports a cold launch as app not running and a deny as TCC', () => {
     const cold = contactsAdd({ first_name: 'Ada' }, {
+      ...noOpen,
       attempts: 1,
       sleep: () => {},
       run: () => ({ ok: false, kind: 'app_not_running', error: "Contacts got an error: Application isn't running. (-600)", output: '' })
@@ -916,15 +1020,17 @@ describe('contacts writes', () => {
     expect(cold.message).toContain(CONTACTS_APP_NOT_RUNNING_GUIDANCE)
     expect(cold.message).not.toContain(CONTACTS_TCC_GUIDANCE)
     alwaysThrow('Not authorized to send Apple events to Contacts. (-1743)')
-    const denied = contactsAdd({ first_name: 'Ada' }, { attempts: 1, sleep: () => {} })
+    const denied = contactsAdd({ first_name: 'Ada' }, { ...noOpen, attempts: 1, sleep: () => {} })
     expect(denied.message).toContain(CONTACTS_TCC_GUIDANCE)
     expect(denied.message).not.toContain(CONTACTS_APP_NOT_RUNNING_GUIDANCE)
   })
 
   it('opens only an allowed app, by argv without a shell', () => {
-    expect(() => safeOpenApp('Contacts; rm -rf /')).toThrow()
-    expect(() => safeOpenApp('../Mail')).toThrow()
     const spawn = vi.fn(() => ({ status: 0, stdout: '', stderr: '', error: null }))
+    for (const name of ['Contacts; rm -rf /', '../Mail']) {
+      expect(() => safeOpenApp(name, { spawn }), name).toThrow('not allowed')
+    }
+    expect(spawn).not.toHaveBeenCalled()
     safeOpenApp('Contacts', { spawn })
     expect(spawn.mock.calls[0].slice(0, 2)).toEqual(['open', ['-a', 'Contacts']])
     expect(spawn.mock.calls[0][2].shell).toBe(false)
@@ -938,13 +1044,16 @@ describe('write tools', () => {
     for (const tool of WRITE_TOOL_DEFINITIONS) {
       expect(tool.name).toMatch(/^[a-z][a-z0-9_]*$/)
       expect(tool.inputSchema.type).toBe('object')
+      expect(tool.inputSchema.properties, tool.name).toBeTypeOf('object')
+      expect(tool.description, tool.name).toBeTypeOf('string')
       if (tool.name !== 'calendar_list_calendars') {
         expect(Object.keys(tool.inputSchema.properties), tool.name).toEqual(expect.arrayContaining(['dry_run', 'confirm']))
       }
     }
     expect(names.some((n) => /reminder|probe/.test(n))).toBe(false)
+    expect(executeWriteToolLocally('contacts_remove', { contact_id: 'ABCD-1234:ABPerson' })).toMatchObject({ planned: true })
     for (const name of ['reminders_add', 'mail_automation_probe', 'messages_automation_probe']) {
-      expect(executeWriteToolLocally(name, {}).ok, name).toBe(false)
+      expect(executeWriteToolLocally(name, {}), name).toMatchObject({ ok: false, unsupported: true })
     }
     expect(osascript).not.toHaveBeenCalled()
   })
@@ -973,6 +1082,7 @@ describe('write tools', () => {
     })
     for (const guidance of [CONTACTS_TCC_GUIDANCE, CALENDAR_TCC_GUIDANCE, MESSAGES_TCC_GUIDANCE, ATTRIBUTION_GUIDANCE, 'Not authorized to send Apple events to Contacts. (-1743)']) {
       const result = await run('contacts_add', `contacts_add failed — ${guidance}`)
+      expect(result.ok).toBe(false)
       expect(result.message).toContain('Do not start apple-tools-indexer')
     }
     const live = await run('contacts_add', `contacts_add failed — ${CONTACTS_TCC_GUIDANCE}`, {}, async () => true)
