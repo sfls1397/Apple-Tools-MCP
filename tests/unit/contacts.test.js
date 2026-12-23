@@ -1,296 +1,59 @@
-
-import { describe, it, expect, beforeAll } from 'vitest'
+import { describe, it, expect, vi, afterAll } from 'vitest'
+import { execFileSync } from 'child_process'
 import fs from 'fs'
+import os from 'os'
 import path from 'path'
-import {
-  loadContacts,
-  resolveEmail,
-  resolvePhone,
-  resolveByName,
-  getContactIdentifiers,
-  searchContacts,
-  lookupContact,
-  formatContact,
-  getContactStats
-} from '../../contacts.js'
 
-const HOME = process.env.HOME
-const CONTACTS_DIR = path.join(HOME, 'Library/Application Support/AddressBook/Sources')
-const hasContactsDB = fs.existsSync(CONTACTS_DIR)
+const home = fs.mkdtempSync(path.join(os.tmpdir(), 'atm-contacts-'))
+const source = path.join(home, 'Library/Application Support/AddressBook/Sources/fixture')
+fs.mkdirSync(source, { recursive: true })
+execFileSync('sqlite3', [path.join(source, 'AddressBook-v22.abcddb'), `
+  CREATE TABLE ZABCDRECORD (Z_PK INTEGER PRIMARY KEY, ZUNIQUEID TEXT, ZFIRSTNAME TEXT, ZLASTNAME TEXT,
+    ZNICKNAME TEXT, ZORGANIZATION TEXT, ZDEPARTMENT TEXT, ZJOBTITLE TEXT);
+  CREATE TABLE ZABCDEMAILADDRESS (ZOWNER INTEGER, ZADDRESS TEXT, ZLABEL TEXT);
+  CREATE TABLE ZABCDPHONENUMBER (ZOWNER INTEGER, ZFULLNUMBER TEXT, ZLABEL TEXT);
+  INSERT INTO ZABCDRECORD (Z_PK, ZFIRSTNAME, ZLASTNAME, ZNICKNAME, ZORGANIZATION) VALUES
+    (1, 'Robert', 'Example', 'Bob', 'Acme'),
+    (2, 'Robin', 'Sample', NULL, NULL),
+    (3, NULL, NULL, NULL, 'Widget Works');
+  INSERT INTO ZABCDEMAILADDRESS VALUES (1, 'Bob.Example@example.com', 'home');
+  INSERT INTO ZABCDPHONENUMBER VALUES (1, '+1 (202) 555-0123', 'mobile');
+`])
+vi.stubEnv('HOME', home)
+const contacts = await import('../../contacts.js')
 
-describe.skipIf(!hasContactsDB)('contacts.js - Real Data', () => {
-  let contacts = []
-
-  beforeAll(() => {
-    contacts = loadContacts()
-  })
-
-  describe('loadContacts', () => {
-    it('should load contacts from real database', () => {
-      expect(contacts.length).toBeGreaterThan(0)
-    })
-
-    it('should have contacts with expected fields', () => {
-      const contact = contacts[0]
-      expect(contact).toHaveProperty('id')
-      const hasName = contact.firstName || contact.lastName || contact.organization
-      expect(hasName).toBeTruthy()
-    })
-
-    it('should cache contacts on repeated calls', () => {
-      const start = Date.now()
-      const contacts2 = loadContacts()
-      const duration = Date.now() - start
-
-      expect(contacts2.length).toBe(contacts.length)
-      expect(duration).toBeLessThan(50)
-    })
-  })
-
-  describe('resolveEmail', () => {
-    it('should resolve email to contact if contacts have emails', () => {
-      const contactWithEmail = contacts.find(c => c.emails && c.emails.length > 0)
-      if (contactWithEmail) {
-        const email = contactWithEmail.emails[0].email
-        const resolved = resolveEmail(email)
-        expect(resolved).toBeTruthy()
-        expect(resolved.id).toBe(contactWithEmail.id)
-      }
-    })
-
-    it('should be case-insensitive', () => {
-      const contactWithEmail = contacts.find(c => c.emails && c.emails.length > 0)
-      if (contactWithEmail) {
-        const email = contactWithEmail.emails[0].email.toUpperCase()
-        const resolved = resolveEmail(email)
-        expect(resolved).toBeTruthy()
-      }
-    })
-
-    it('should return null for unknown email', () => {
-      expect(resolveEmail('nonexistent-email-xyz@example.com')).toBeNull()
-    })
-
-    it('should return null for empty/null input', () => {
-      expect(resolveEmail(null)).toBeNull()
-      expect(resolveEmail('')).toBeNull()
-    })
-  })
-
-  describe('resolvePhone', () => {
-    it('should resolve phone to contact if contacts have phones', () => {
-      const contactWithPhone = contacts.find(c => c.phones && c.phones.length > 0)
-      if (contactWithPhone) {
-        const phone = contactWithPhone.phones[0].phone
-        const resolved = resolvePhone(phone)
-        expect(resolved).toBeTruthy()
-        expect(resolved.id).toBe(contactWithPhone.id)
-      }
-    })
-
-    it('should normalize phone numbers for matching', () => {
-      const contactWithPhone = contacts.find(c => c.phones && c.phones.length > 0)
-      if (contactWithPhone) {
-        const phone = contactWithPhone.phones[0].phone
-        const digits = phone.replace(/\D/g, '')
-        if (digits.length >= 10) {
-          const formatted = `(${digits.slice(-10, -7)}) ${digits.slice(-7, -4)}-${digits.slice(-4)}`
-          const resolved = resolvePhone(formatted)
-          expect(resolved).toBeTruthy()
-        }
-      }
-    })
-
-    it('should return null for non-existent phone', () => {
-      expect(resolvePhone('202-555-0110')).toBeNull()
-    })
-
-    it('should return null for empty/null phone', () => {
-      expect(resolvePhone(null)).toBeNull()
-      expect(resolvePhone('')).toBeNull()
-    })
-  })
-
-  describe('resolveByName', () => {
-    it('should find contact by first name', () => {
-      const contactWithName = contacts.find(c => c.firstName)
-      if (contactWithName) {
-        const matches = resolveByName(contactWithName.firstName)
-        expect(matches.length).toBeGreaterThan(0)
-        expect(matches.some(m => m.id === contactWithName.id)).toBe(true)
-      }
-    })
-
-    it('should find contact by full name', () => {
-      const contactWithFullName = contacts.find(c => c.firstName && c.lastName)
-      if (contactWithFullName) {
-        const fullName = `${contactWithFullName.firstName} ${contactWithFullName.lastName}`
-        const matches = resolveByName(fullName)
-        expect(matches.length).toBeGreaterThan(0)
-      }
-    })
-
-    it('should be case-insensitive', () => {
-      const contactWithName = contacts.find(c => c.firstName)
-      if (contactWithName) {
-        const matches = resolveByName(contactWithName.firstName.toLowerCase())
-        expect(matches.length).toBeGreaterThan(0)
-      }
-    })
-
-    it('should return empty array for no match', () => {
-      const matches = resolveByName('xqxqxq')
-      expect(matches.length).toBe(0)
-    })
-
-    it('should return empty array for empty/null input', () => {
-      expect(resolveByName(null)).toEqual([])
-      expect(resolveByName('')).toEqual([])
-    })
-  })
-
-  describe('getContactIdentifiers', () => {
-    it('should return identifiers for a contact', () => {
-      const contact = contacts[0]
-      const identifiers = getContactIdentifiers(contact.id)
-
-      expect(identifiers).toHaveProperty('emails')
-      expect(identifiers).toHaveProperty('phones')
-      expect(Array.isArray(identifiers.emails)).toBe(true)
-      expect(Array.isArray(identifiers.phones)).toBe(true)
-    })
-
-    it('should return empty arrays for unknown contact', () => {
-      const identifiers = getContactIdentifiers(999999999)
-      expect(identifiers.emails).toEqual([])
-      expect(identifiers.phones).toEqual([])
-    })
-  })
-
-  describe('searchContacts', () => {
-    it('should search by name', () => {
-      const contactWithName = contacts.find(c => c.firstName)
-      if (contactWithName) {
-        const results = searchContacts(contactWithName.firstName)
-        expect(results.length).toBeGreaterThan(0)
-      }
-    })
-
-    it('should search by organization', () => {
-      const contactWithOrg = contacts.find(c => c.organization)
-      if (contactWithOrg) {
-        const results = searchContacts(contactWithOrg.organization)
-        expect(results.length).toBeGreaterThan(0)
-      }
-    })
-
-    it('should respect limit parameter', () => {
-      const results = searchContacts('', 5)
-      expect(results.length).toBeLessThanOrEqual(5)
-    })
-
-    it('should return contacts when query is empty', () => {
-      const results = searchContacts('')
-      expect(results.length).toBeGreaterThan(0)
-    })
-  })
-
-  describe('lookupContact', () => {
-    it('should lookup by email if contact has email', () => {
-      const contactWithEmail = contacts.find(c => c.emails && c.emails.length > 0)
-      if (contactWithEmail) {
-        const contact = lookupContact(contactWithEmail.emails[0].email)
-        expect(contact).toBeTruthy()
-      }
-    })
-
-    it('should lookup by phone if contact has phone', () => {
-      const contactWithPhone = contacts.find(c => c.phones && c.phones.length > 0)
-      if (contactWithPhone) {
-        const contact = lookupContact(contactWithPhone.phones[0].phone)
-        expect(contact).toBeTruthy()
-      }
-    })
-
-    it('should lookup by name', () => {
-      const contactWithName = contacts.find(c => c.firstName && c.lastName)
-      if (contactWithName) {
-        const fullName = `${contactWithName.firstName} ${contactWithName.lastName}`
-        const contact = lookupContact(fullName)
-        expect(contact).toBeTruthy()
-      }
-    })
-
-    it('should return null for unknown identifier', () => {
-      expect(lookupContact('zzzznotfound@zzzznotfound.zzz')).toBeNull()
-    })
-
-    it('should return null for empty/null input', () => {
-      expect(lookupContact(null)).toBeNull()
-      expect(lookupContact('')).toBeNull()
-    })
-  })
-
-  describe('formatContact', () => {
-    it('should format contact with name and organization', () => {
-      const contactWithBoth = contacts.find(c => c.displayName && c.organization)
-      if (contactWithBoth) {
-        const formatted = formatContact(contactWithBoth)
-        expect(formatted).toContain(contactWithBoth.displayName)
-      }
-    })
-
-    it('should format contact with name only', () => {
-      const contactWithNameOnly = contacts.find(c => c.displayName && !c.organization)
-      if (contactWithNameOnly) {
-        const formatted = formatContact(contactWithNameOnly)
-        expect(formatted).toBe(contactWithNameOnly.displayName)
-      }
-    })
-
-    it('should return Unknown for null/undefined contact', () => {
-      expect(formatContact(null)).toBe('Unknown')
-      expect(formatContact(undefined)).toBe('Unknown')
-    })
-  })
-
-  describe('getContactStats', () => {
-    it('should return contact statistics', () => {
-      const stats = getContactStats()
-      expect(stats.totalContacts).toBeGreaterThan(0)
-      expect(stats).toHaveProperty('uniqueEmails')
-      expect(stats).toHaveProperty('uniquePhones')
-    })
-  })
+afterAll(() => {
+  vi.unstubAllEnvs()
+  fs.rmSync(home, { recursive: true, force: true })
 })
 
-describe('formatContact - Pure Function Tests', () => {
-  it('should format contact with name and organization', () => {
-    const contact = {
-      displayName: 'John Doe',
-      organization: 'Acme Corp'
-    }
-    expect(formatContact(contact)).toBe('John Doe (Acme Corp)')
-  })
+describe('contacts read from AddressBook', () => {
+  it('resolves a person by email, phone, exact name and search', () => {
+    const {
+      resolveEmail, resolvePhone, resolveByExactName, lookupContact, searchContacts, formatContact
+    } = contacts
+    const ids = (list) => list.map((c) => c.id)
 
-  it('should format contact with name only', () => {
-    const contact = {
-      displayName: 'John Doe',
-      organization: null
-    }
-    expect(formatContact(contact)).toBe('John Doe')
-  })
+    expect(resolveEmail('bob.example@EXAMPLE.com').id).toBe(1)
+    expect(resolvePhone('202-555-0123').id).toBe(1)
+    expect(resolvePhone('+12025550123').id).toBe(1)
 
-  it('should not duplicate organization in display', () => {
-    const contact = {
-      displayName: 'Acme Corp',
-      organization: 'Acme Corp'
-    }
-    expect(formatContact(contact)).toBe('Acme Corp')
-  })
+    expect(ids(resolveByExactName('bob'))).toEqual([1])
+    expect(ids(resolveByExactName('Robert Example'))).toEqual([1])
+    expect(resolveByExactName('rob')).toEqual([])
 
-  it('should return Unknown for null/undefined contact', () => {
+    expect(lookupContact('bob.example@example.com').id).toBe(1)
+    expect(lookupContact('(202) 555-0123').id).toBe(1)
+    expect(lookupContact('Robi').id).toBe(2)
+    expect(lookupContact('zed@nowhere.invalid')).toBeNull()
+    expect(lookupContact('')).toBeNull()
+
+    expect(ids(searchContacts('acme'))).toEqual([1])
+    expect(searchContacts('', 2)).toHaveLength(2)
+    expect(searchContacts('zzz')).toEqual([])
+
+    expect(formatContact(resolveEmail('bob.example@example.com'))).toBe('Robert Example (Acme)')
+    expect(formatContact(searchContacts('widget')[0])).toBe('Widget Works')
     expect(formatContact(null)).toBe('Unknown')
-    expect(formatContact(undefined)).toBe('Unknown')
   })
 })
