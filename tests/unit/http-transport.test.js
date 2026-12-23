@@ -4,12 +4,17 @@ import { verifyAuthHeader } from '../../lib/httpAuth.js'
 
 const token = 'test-token'
 
-function createResponse() {
-  return {
+function request(req) {
+  const handler = createHttpRequestHandler({
+    token,
+    verifyAuthHeader,
+    createServer: vi.fn(),
+    StreamableHTTPServerTransport: class {},
+    packageVersion: '3.0.0',
+    log: vi.fn()
+  })
+  const response = {
     headersSent: false,
-    status: undefined,
-    headers: undefined,
-    body: undefined,
     writeHead(status, headers) {
       this.status = status
       this.headers = headers
@@ -22,46 +27,20 @@ function createResponse() {
     },
     on: vi.fn()
   }
-}
-
-function createHandler() {
-  return createHttpRequestHandler({
-    token,
-    verifyAuthHeader,
-    createServer: vi.fn(),
-    StreamableHTTPServerTransport: class {},
-    packageVersion: '3.0.0',
-    log: vi.fn()
-  })
+  handler(req, response)
+  return response
 }
 
 describe('HTTP transport request handler', () => {
-  it('requires a bearer token for the health endpoint', () => {
-    const response = createResponse()
-    createHandler()({ url: '/health', headers: {} }, response)
+  it('needs a bearer token and survives a malformed Host header or request target', () => {
+    const anonymous = request({ url: '/health', headers: {} })
+    expect(anonymous.status).toBe(401)
+    expect(anonymous.headers['WWW-Authenticate']).toBe('Bearer')
 
-    expect(response.status).toBe(401)
-    expect(response.headers['WWW-Authenticate']).toBe('Bearer')
-  })
+    const badHost = request({ url: '/health', headers: { host: '[', authorization: `Bearer ${token}` } })
+    expect(badHost.status).toBe(200)
+    expect(JSON.parse(badHost.body)).toEqual({ ok: true, version: '3.0.0' })
 
-  it('does not use a malformed Host header while routing a valid request target', () => {
-    const response = createResponse()
-    createHandler()({
-      url: '/health',
-      headers: { host: '[', authorization: `Bearer ${token}` }
-    }, response)
-
-    expect(response.status).toBe(200)
-    expect(JSON.parse(response.body)).toEqual({ ok: true, version: '3.0.0' })
-  })
-
-  it('rejects a malformed request target without throwing', () => {
-    const response = createResponse()
-    expect(() => createHandler()({
-      url: 'http://[',
-      headers: { authorization: `Bearer ${token}` }
-    }, response)).not.toThrow()
-
-    expect(response.status).toBe(400)
+    expect(request({ url: 'http://[', headers: { authorization: `Bearer ${token}` } }).status).toBe(400)
   })
 })

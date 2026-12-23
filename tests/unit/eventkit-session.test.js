@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import vm from 'vm'
 import {
   buildEventKitWorkerScript,
   shouldStartEventKitSession,
@@ -10,7 +11,6 @@ import {
   getEventKitSession,
   ensureEventKitSession,
   closeEventKitSession,
-  workerScriptPath,
   sessionPaths
 } from '../../lib/eventKitSession.js'
 import { EVENTKIT_JXA_HELPERS } from '../../lib/calendarWrite.js'
@@ -19,7 +19,39 @@ beforeEach(() => {
   closeEventKitSession()
 })
 
-describe('EventKit session policy', () => {
+function runWorker(commands) {
+  const queue = commands.map((c) => JSON.stringify(c))
+  const replies = []
+  const saved = []
+  const removed = []
+  const event = { eventIdentifier: 'EV1', calendarItemIdentifier: 'ITEM1', calendarItemExternalIdentifier: 'EXT1' }
+  const store = {
+    defaultCalendarForNewEvents: { title: 'Calendar', calendarIdentifier: 'C1' },
+    calendarsForEntityType: () => null,
+    saveEventSpanCommitError: (e) => { saved.push(e.title); return true },
+    removeEventSpanCommitError: (e) => { removed.push(e); return true }
+  }
+  const $ = {
+    EKEventStore: { alloc: { init: store }, authorizationStatusForEntityType: () => 4 },
+    EKEvent: { eventWithEventStore: () => event },
+    NSString: {
+      stringWithString: (s) => ({ writeToFileAtomicallyEncodingError: () => replies.push(JSON.parse(s)) }),
+      stringWithContentsOfFileEncodingError: () => queue.shift()
+    },
+    NSFileManager: { defaultManager: { fileExistsAtPath: () => queue.length > 0, removeItemAtPathError() {} } },
+    NSDate: { dateWithTimeIntervalSince1970: (t) => t }
+  }
+  const script = buildEventKitWorkerScript(EVENTKIT_JXA_HELPERS, { cmdPath: '/cmd', rspPath: '/rsp' })
+  vm.runInNewContext(script, {
+    $,
+    ObjC: { import() {}, unwrap: (v) => v },
+    Ref: () => [null],
+    delay: () => { throw new Error('worker waited for a command that never comes') }
+  }, { timeout: 5000 })
+  return { replies, saved, removed, event }
+}
+
+describe('EventKit session', () => {
   it('does not start under Vitest or off macOS', () => {
     expect(shouldStartEventKitSession({ platform: 'linux', env: {} })).toBe(false)
     expect(shouldStartEventKitSession({ platform: 'darwin', env: { VITEST: 'true' } })).toBe(false)
@@ -28,30 +60,23 @@ describe('EventKit session policy', () => {
     expect(ensureEventKitSession({ helpers: EVENTKIT_JXA_HELPERS })).toBeNull()
   })
 
-  it('writes the worker under the app directory', () => {
-    expect(workerScriptPath('/Users/example')).toBe('/Users/example/.apple-tools-mcp/eventkit-worker.jxa')
+  it('edits and removes the event it created, which writeOnly access cannot look up again', () => {
+    const { replies, saved, removed, event } = runWorker([
+      { op: 'create', calendarName: 'Calendar', title: 'x', startSec: 1, endSec: 2 },
+      { op: 'update', ids: ['EXT1'], title: 'y' },
+      { op: 'remove', ids: ['ITEM1'] },
+      { op: 'update', ids: ['EXT1'], title: 'z' },
+      { op: 'quit' }
+    ])
+    expect(replies[0]).toEqual({ ok: true, output: 'EXT1<<>>EV1<<>>Calendar<<>>ITEM1' })
+    expect(replies[1]).toEqual({ ok: true, output: 'EV1' })
+    expect(replies[2]).toEqual({ ok: true, output: '1' })
+    expect(replies[3].ok).toBe(false)
+    expect(replies[3].error).toContain('sessionMiss')
+    expect(saved).toEqual(['x', 'y'])
+    expect(removed).toEqual([event])
   })
-})
 
-describe('EventKit worker script', () => {
-  it('caches the in-memory EKEvent and does not re-query after create', () => {
-    const script = buildEventKitWorkerScript(EVENTKIT_JXA_HELPERS)
-    expect(script).toContain('function remember(ev)')
-    expect(script).toContain('cache[keys[i]] = ev')
-    expect(script).toContain('if (cmd.op === "create") return createEvent(cmd)')
-    expect(script).toContain('if (cmd.op === "update") return updateEvent(cmd)')
-    expect(script).toContain('if (cmd.op === "remove") return removeEvent(cmd)')
-    expect(script).toContain('remember(event)')
-    expect(script).toContain('removeEventSpanCommitError')
-    expect(script).not.toContain('EVENTKIT_LOOKUP_FAILED')
-    expect(script).toContain('sessionMiss')
-    expect(script).toContain('JSON.parse')
-    expect(script).toContain('writeToFileAtomicallyEncodingError')
-    expect(script).toContain('fileExistsAtPath')
-  })
-})
-
-describe('EventKit session transport', () => {
   it('handshakes over cmd/rsp files and then runs create', () => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'atm-ek-home-'))
     const paths = sessionPaths(home)
@@ -75,5 +100,6 @@ describe('EventKit session transport', () => {
     expect(getEventKitSession()).toBe(session)
     closeEventKitSession()
     expect(getEventKitSession()).toBeNull()
+    fs.rmSync(home, { recursive: true, force: true })
   })
 })
