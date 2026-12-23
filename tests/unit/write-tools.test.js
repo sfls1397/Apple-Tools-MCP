@@ -189,6 +189,8 @@ describe('mail_send', () => {
   it('proves focus is in the body before pasting, and deletes the draft rather than send a misfilled one', () => {
     const handler = buildMailBodyPasteHandler()
     inOrder(handler, 'on atmFillMailBody',
+      'entire contents of atmWin',
+      'if (role of atmEl as string) is "AXWebArea" then',
       `repeat ${MAIL_BODY_FOCUS_TRIES} times`,
       'set focused of atmBody to true',
       'if atmFocRole is not "AXWebArea" then error "BODY_FOCUS_UNPROVEN"',

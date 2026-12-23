@@ -62,7 +62,7 @@ describe('validators', () => {
     expect(escapeSQL("1' OR '1'='1 a\\b")).toBe("1'' OR ''1''=''1 a\\\\b")
     expect(escapeSQL(null)).toBe('')
     expect(validateLanceDBId('email-123:456, 7.eml')).toBe('email-123:456, 7.eml')
-    for (const id of ['id"x', "id'x", 'id;x', 'A'.repeat(501), '']) {
+    for (const id of ['id"x', "id'x", 'id;x', 'A'.repeat(501), '', null]) {
       expect(validateLanceDBId(id), id).toBeNull()
     }
     expect(validateMailboxName('Sent Messages_2024.old-1')).toBe('Sent Messages_2024.old-1')
