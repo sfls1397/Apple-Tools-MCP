@@ -19,4 +19,10 @@ describe('LaunchAgent examples', () => {
     expect(program).toMatch(/(^|\/)node$/)
     expect(script).toMatch(/bin\/apple-tools-indexer\.js$/)
   })
+
+  it('runs the HTTP server at standard priority and leaves the indexer in the background', () => {
+    const priority = (file) => fs.readFileSync(path.join(examples, file), 'utf8').match(/<key>ProcessType<\/key>\s*<string>([^<]*)<\/string>/)?.[1]
+    expect(priority('com.apple-tools-http.plist')).toBe('Standard')
+    expect(priority('com.apple-tools-indexer.plist')).toBe('Background')
+  })
 })

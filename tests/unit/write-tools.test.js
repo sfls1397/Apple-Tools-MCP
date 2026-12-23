@@ -4,6 +4,7 @@ import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
 import {
+  needsHostTccAdvice,
   MAIL_TCC_GUIDANCE,
   MAIL_SEND_TIMEOUT_GUIDANCE,
   MAIL_ACCESSIBILITY_GUIDANCE,
@@ -575,6 +576,16 @@ describe('mail_send', () => {
     expect(loop.indexOf('set atmBodyPos to position of atmBody')).toBeGreaterThan(0)
     expect(loop.indexOf('set focused of atmBody to true')).toBeGreaterThan(loop.indexOf('set atmBodyPos'))
     expect(loop).toContain('atmFh is atmBh then exit repeat')
+  })
+
+  it('names the focused element after a failed focus proof, never reading its numbers as error codes', () => {
+    const seen = 'role=AXTextField at=-1712,-600 size=300x20 body_at=-1743,-10004 body_size=600x400'
+    throwAfterSeProbe(`private words\nATM_FOCUS_SEEN ${seen}\n187:208: execution error: ${BODY_FOCUS_UNPROVEN_SENTINEL} (-2700)`)
+    const result = mailCompose({ to: ['a@example.com'], subject: 'Hi', body: 'Hello' })
+    expect(result.message).toContain(`nothing was sent. Focused element: ${seen.replace(/-/g, 'minus ')}.`)
+    expect(needsHostTccAdvice(result.message)).toBe(false)
+    expect(result.message).not.toContain('private words')
+    expect(result.sendStarted).toBe(false)
   })
 
   it('aborts without sending when focus proof does not match the body', () => {

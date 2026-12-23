@@ -363,13 +363,25 @@ function emailFileGone(filePath) {
   }
 }
 
+const EVENT_LOOP_SLICE_MS = 100;
+function createEventLoopYielder() {
+  let sliceStarted = Date.now();
+  return async () => {
+    if (Date.now() - sliceStarted < EVENT_LOOP_SLICE_MS) return;
+    await new Promise(resolve => setTimeout(resolve, 0));
+    sliceStarted = Date.now();
+  };
+}
+
 function lanceStringLiteral(value) {
   return `'${String(value).replace(/'/g, "''")}'`;
 }
 
 async function reconcileStaleEmailRows(indexedPaths) {
+  const letTimersRun = createEventLoopYielder();
   let staleCount = 0;
   for (const p of indexedPaths) {
+    await letTimersRun();
     if (emailFileGone(p)) staleCount++;
   }
   if (staleCount === 0 || !tables.emails) return null;
@@ -391,11 +403,16 @@ async function reconcileStaleEmailRows(indexedPaths) {
   const started = Date.now();
 
   const idRows = await tables.emails.query().select(["filePath", "messageId"]).toArray();
-  const stale = idRows.filter(r => emailFileGone(r.filePath));
+  const stale = [];
+  for (const row of idRows) {
+    await letTimersRun();
+    if (emailFileGone(row.filePath)) stale.push(row);
+  }
   const wantedIds = new Set(stale.map(r => r.messageId).filter(Boolean));
 
   const liveById = new Map();
   for (const filePath of allFiles) {
+    await letTimersRun();
     if (indexedPaths.has(filePath)) continue;
     const messageId = readEmlxMessageId(filePath);
     if (!messageId || !wantedIds.has(messageId)) continue;
