@@ -559,8 +559,7 @@ describe('mail_send', () => {
   })
 
   it('says a send never started only when the compose stopped before it, so a retry is safe', () => {
-    const script = buildComposeScript({ to: ['a@example.com'], cc: [], bcc: [], subject: 'Hi', body: 'Hello', send: true })
-    const failed = (last) => `Command failed: osascript -e ${script}\n${last}\n`
+    const failed = (last) => `a line that names ${BODY_FOCUS_UNPROVEN_SENTINEL}\n${last}\n`
     for (const sentinel of [BODY_FOCUS_UNPROVEN_SENTINEL, BODY_FOCUS_FAILED_SENTINEL, BODY_PASTE_MISDIRECTED_SENTINEL]) {
       throwAfterSeProbe(failed(`58:59: execution error: ${sentinel} (-2700)`))
       expect(mailCompose({ to: ['a@example.com'], subject: 'Hi', body: 'Hello' }).sendStarted).toBe(false)
