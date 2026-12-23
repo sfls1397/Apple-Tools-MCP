@@ -106,7 +106,7 @@ Reads and writes hit different gates and must not be conflated. Contacts and Cal
 - **Indexer daemon**: `npm run indexer` (or `node index.js --mode=indexer`)
 - **Run all tests**: `npm test`
 - **Unit tests**: `npm run test:unit`
-- **Integration tests**: `npm run test:integration`
+- **Integration tests**: `RUN_E2E_TESTS=1 npm run test:integration` (the periodic-indexing end-to-end case; skipped without the variable)
 - **Coverage**: `npm run test:coverage`
 - **Indexing tests**: `npm run test:idx`
 - **Security tests**: `npm run test:security`
