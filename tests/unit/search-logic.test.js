@@ -6,7 +6,10 @@ import {
   formatUpcomingEventsResults,
   formatRecurringEventsResults,
   formatMessageContactsResults,
-  formatFreeTimeResults
+  formatFreeTimeResults,
+  parseNegation,
+  expandQuery,
+  extractKeywords
 } from '../../search.js'
 
 describe('search.js public helpers', () => {
@@ -19,6 +22,12 @@ describe('search.js public helpers', () => {
     }
   })
 
+  it('splits negated words out of a query and keeps the original among its variants', () => {
+    expect(parseNegation('budget report -draft NOT Spam')).toEqual({ cleanQuery: 'budget report', negations: ['spam', 'draft'] })
+    expect(expandQuery('meeting notes recently')).toEqual(['meeting notes recently', 'meeting notes', 'call notes recently'])
+    expect(extractKeywords('the budget report')).toEqual(['budget', 'report'])
+  })
+
   it('shows a source error instead of an empty list', () => {
     expect(formatUpcomingEventsResults({ events: [], error: 'database is locked' })).toContain('database is locked')
     expect(formatRecurringEventsResults({ events: [], error: 'authorization denied' })).toContain('authorization denied')
@@ -27,7 +36,11 @@ describe('search.js public helpers', () => {
 
   it('says when more mail matches exist than were shown', () => {
     const result = { rank: 1, from: 'a@b.com', to: 'c@d.com', subject: 'Hi', date: 'today', preview: 'hello', filePath: '/tmp/x.emlx' }
-    expect(formatEmailResults({ success: true, hasMore: true, showing: 1, results: [result] })).toContain('More matches exist')
+    const listed = formatEmailResults({ success: true, hasMore: true, showing: 1, results: [{ ...result, score: '0.900' }] })
+    expect(listed).toContain('More matches exist')
+    for (const line of ['[1]', 'Score: 0.900', 'From: a@b.com\nTo: c@d.com\nSubject: Hi\nDate: today', '\n---']) {
+      expect(listed).toContain(line)
+    }
     expect(formatEmailResults({ success: true, showing: 1, results: [result] })).not.toContain('More matches exist')
   })
 
@@ -40,6 +53,7 @@ describe('search.js public helpers', () => {
       freeSlots: [{ start: '9:00 AM', end: '9:45 AM', duration: 45 }, { start: '2:00 PM', end: '5:00 PM', duration: 180 }],
       totalFreeMinutes: 225
     })
+    expect(text).toContain('Working hours: 9:00 AM - 5:00 PM')
     expect(text).toContain('9:00 AM - 9:45 AM (45m)')
     expect(text).toContain('2:00 PM - 5:00 PM (3h 0m)')
     expect(text).toContain('Total free time: 3h 45m')

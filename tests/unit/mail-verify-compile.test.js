@@ -7,11 +7,13 @@ import {
   buildFindSentBySubjectScript,
   buildComposeScript,
   buildReplyScript,
-  buildForwardScript
+  buildForwardScript,
+  buildBulkTrashScript,
+  buildUnjunkScript
 } from '../../lib/mailWrite.js'
 
 describe.runIf(process.platform === 'darwin')('Mail AppleScript', () => {
-  it('compiles the compose, reply, forward and Sent verify scripts with osacompile', () => {
+  it('compiles the compose, reply, forward, Sent verify and bulk move scripts with osacompile', () => {
     const to = ['a@example.com']
     const scripts = {
       compose: buildComposeScript({ to, cc: [], bcc: [], subject: 'Status update', body: 'Thanks\n---\nTXID: 1', send: true }),
@@ -21,7 +23,9 @@ describe.runIf(process.platform === 'darwin')('Mail AppleScript', () => {
       sentByInReplyTo: buildFindSentByInReplyToScript('abc@example.com'),
       sentForward: buildFindSentForwardScript('abc@example.com', to),
       sentByRecipient: buildFindSentByRecipientAndSubjectScript('Status update', to, 'id@example.com'),
-      sentBySubject: buildFindSentBySubjectScript('Status update', to)
+      sentBySubject: buildFindSentBySubjectScript('Status update', to),
+      bulkTrash: buildBulkTrashScript([{ id: 1, message_id: 'abc@example.com', mailbox_path: 'INBOX', account_id: 'A' }], { budgetSec: 20 }),
+      unjunk: buildUnjunkScript([{ id: 1, message_id: 'abc@example.com', mailbox_path: 'Junk', account_id: 'A' }], { budgetSec: 20 })
     }
     for (const [name, script] of Object.entries(scripts)) {
       expect(() => execFileSync('osacompile', ['-o', '/dev/null', '-e', script], { stdio: 'pipe' }), name).not.toThrow()

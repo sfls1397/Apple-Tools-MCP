@@ -22,6 +22,10 @@ import {
   asInteger,
   CONTACTS_TCC_GUIDANCE,
   MAIL_APP_NOT_RUNNING_GUIDANCE,
+  CONTACTS_APP_NOT_RUNNING_GUIDANCE,
+  CALENDAR_APP_NOT_RUNNING_GUIDANCE,
+  MESSAGES_APP_NOT_RUNNING_GUIDANCE,
+  MAIL_GUI_SCRIPTING_GUIDANCE,
   MAIL_TCC_GUIDANCE,
   MAIL_SEND_TIMEOUT_GUIDANCE,
   ATTRIBUTION_GUIDANCE
@@ -188,14 +192,16 @@ describe('write routing and failure classes', () => {
     for (const denied of ['(-1743)', 'osascript: Operation not permitted', 'Calendar got an error (-10004)']) {
       expect(isTccDenial(denied), denied).toBe(true)
     }
-    expect(isHardTccDenial('Not authorized to send Apple events to Calendar. (-1743)')).toBe(true)
+    for (const hard of ['Not authorized to send Apple events to Calendar. (-1743)', 'execution error (-1743)', 'Calendar got an error: Operation not permitted']) {
+      expect(isHardTccDenial(hard), hard).toBe(true)
+    }
     for (const other of ['spawnSync osascript ETIMEDOUT', 'AppleEvent timed out. (-1712)']) {
       expect([isTccDenial(other), isHardTccDenial(other)], other).toEqual([false, false])
     }
     for (const advised of [MAIL_TCC_GUIDANCE, ATTRIBUTION_GUIDANCE, `contacts_add failed. ${CONTACTS_TCC_GUIDANCE}`]) {
       expect(needsHostTccAdvice(advised), advised).toBe(true)
     }
-    for (const not of [MAIL_SEND_TIMEOUT_GUIDANCE, MAIL_APP_NOT_RUNNING_GUIDANCE, 'some other failure']) {
+    for (const not of [MAIL_SEND_TIMEOUT_GUIDANCE, MAIL_GUI_SCRIPTING_GUIDANCE, MAIL_APP_NOT_RUNNING_GUIDANCE, CONTACTS_APP_NOT_RUNNING_GUIDANCE, CALENDAR_APP_NOT_RUNNING_GUIDANCE, MESSAGES_APP_NOT_RUNNING_GUIDANCE, 'some other failure']) {
       expect(needsHostTccAdvice(not), not).toBe(false)
     }
     expect(['EPERM: operation not permitted', 'unable to open database file', 'no such table: ZABCDRECORD'].map(isAddressBookPermissionError))
@@ -214,7 +220,7 @@ describe('write routing and failure classes', () => {
     expect(parseWriteDateTime('2026-09-21 14:30').parts).toMatchObject({ year: 2026, month: 9, day: 21, hour: 14, minute: 30 })
     expect(parseWriteDateTime('2026-09-21T14:30:00').parts).toMatchObject({ hour: 14, minute: 30 })
     expect(parseWriteDateTime('2026-09-21').dateOnly).toBe(true)
-    for (const bad of ['tomorrow at 3', '2026-02-31', '2026-13-01', '']) {
+    for (const bad of ['tomorrow at 3', '2026-02-31', '2026-13-01', '', undefined]) {
       expect(parseWriteDateTime(bad).error, bad).toBeTruthy()
     }
   })
