@@ -97,15 +97,18 @@ describe('HTTP server', () => {
       })
     })
     const token = 'f'.repeat(64)
+    const lockPath = path.join(home, '.apple-tools-mcp', 'indexer.lock')
+    fs.mkdirSync(path.dirname(lockPath), { recursive: true })
+    fs.writeFileSync(lockPath, '999999999:0')
+    let log = ''
     server = spawn(process.execPath, [path.join(root, 'index.js'), '--transport=http'], {
       env: { PATH: process.env.PATH, HOME: home, APPLE_TOOLS_HTTP_TOKEN: token, APPLE_TOOLS_HTTP_PORT: String(port) },
       stdio: ['ignore', 'ignore', 'pipe']
     })
     await new Promise((resolve, reject) => {
-      let log = ''
       server.stderr.on('data', (chunk) => {
         log += chunk
-        if (log.includes('listening on')) resolve()
+        if (log.includes('listening on') && /never takes indexer\.lock|Background indexing started/.test(log)) resolve()
       })
       server.on('exit', () => reject(new Error(`HTTP server exited: ${log}`)))
     })
@@ -116,6 +119,6 @@ describe('HTTP server', () => {
     }))
     const reply = await client.callTool({ name: 'rebuild_index', arguments: {} })
     expect(reply.content[0].text).toContain('does not run over the HTTP server')
-    expect(fs.existsSync(path.join(home, '.apple-tools-mcp', 'indexer.lock'))).toBe(false)
+    expect(fs.readFileSync(lockPath, 'utf8')).toBe('999999999:0')
   }, 60000)
 })

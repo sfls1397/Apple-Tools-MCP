@@ -10,6 +10,13 @@ import { indexQueryGate, indexUnavailableMessage, BUILDING_INITIAL_INDEX_MESSAGE
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 
+describe('index.js rebuild_index', () => {
+  it('ends the cycle when a rebuild throws, so searches are not blocked for good', () => {
+    const indexSrc = fs.readFileSync(path.join(root, 'index.js'), 'utf8')
+    expect(indexSrc).toMatch(/Index rebuild error:[\s\S]{0,80}applyCycleEnd\(false\)/)
+  })
+})
+
 describe('search gate while indexing', () => {
   it('blocks only the process that holds the lock, until its first cycle ends', () => {
     const rows = [
