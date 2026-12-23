@@ -57,6 +57,9 @@ import {
   isMailGuiScriptingUnavailable,
   BODY_FOCUS_FAILED_SENTINEL,
   BODY_FOCUS_UNPROVEN_SENTINEL,
+  BODY_PASTE_MISDIRECTED_SENTINEL,
+  MAIL_BODY_FOCUS_TRIES,
+  failedBeforeSend,
   DISPLAY_ASLEEP_GUI_UNAVAILABLE_SENTINEL,
   DISPLAY_WAKE_SECONDS,
   wakeDisplay,
@@ -553,6 +556,26 @@ describe('mail_send', () => {
     expect(result.message).not.toContain('Hello')
     expect(osascript).toHaveBeenCalledTimes(2)
     expect(mcpWriteResult(result).isError).toBe(true)
+  })
+
+  it('says a send never started only when the compose stopped before it, so a retry is safe', () => {
+    const script = buildComposeScript({ to: ['a@example.com'], cc: [], bcc: [], subject: 'Hi', body: 'Hello', send: true })
+    const failed = (last) => `Command failed: osascript -e ${script}\n${last}\n`
+    for (const sentinel of [BODY_FOCUS_UNPROVEN_SENTINEL, BODY_FOCUS_FAILED_SENTINEL, BODY_PASTE_MISDIRECTED_SENTINEL]) {
+      throwAfterSeProbe(failed(`58:59: execution error: ${sentinel} (-2700)`))
+      expect(mailCompose({ to: ['a@example.com'], subject: 'Hi', body: 'Hello' }).sendStarted).toBe(false)
+    }
+    throwAfterSeProbe(failed('612:628: execution error: Mail got an error: AppleEvent handler failed. (-10000)'))
+    expect(mailCompose({ to: ['a@example.com'], subject: 'Hi', body: 'Hello' }).sendStarted).toBeUndefined()
+    expect(failedBeforeSend({ ok: false, kind: 'timeout', error: `1:2: execution error: ${BODY_FOCUS_UNPROVEN_SENTINEL} (-2700)` })).toBe(false)
+  })
+
+  it('tries the message body focus again, measuring the body each time, before it gives up', () => {
+    const handler = buildMailBodyPasteHandler()
+    const loop = handler.slice(handler.indexOf(`repeat ${MAIL_BODY_FOCUS_TRIES} times`), handler.indexOf('if atmFocusedElem is missing value then error'))
+    expect(loop.indexOf('set atmBodyPos to position of atmBody')).toBeGreaterThan(0)
+    expect(loop.indexOf('set focused of atmBody to true')).toBeGreaterThan(loop.indexOf('set atmBodyPos'))
+    expect(loop).toContain('atmFh is atmBh then exit repeat')
   })
 
   it('aborts without sending when focus proof does not match the body', () => {
