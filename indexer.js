@@ -70,6 +70,7 @@ function saveIndexMeta(meta) {
   fs.writeFileSync(META_FILE, JSON.stringify(meta, null, 2));
 }
 const MESSAGES_DB = path.join(process.env.HOME, "Library", "Messages", "chat.db");
+const MESSAGE_IDS_PER_QUERY = 1000;
 const CALENDAR_DB = path.join(process.env.HOME, "Library", "Group Containers", "group.com.apple.calendar", "Calendar.sqlitedb");
 const BATCH_SIZE = 64;
 const BATCH_DELAY_MS = 0;
@@ -678,40 +679,46 @@ function extractTextFromAttributedBody(buffer) {
   }
 }
 
-async function getMessages(sinceTimestamp = null) {
+async function getMessageRows(ids) {
+  const query = `
+    SELECT
+      m.ROWID as id,
+      datetime(m.date/1000000000 + 978307200, 'unixepoch', 'localtime') as date,
+      m.date/1000000000 + 978307200 as dateTimestamp,
+      CASE WHEN m.is_from_me = 1 THEN 'Me' ELSE coalesce(h.id, 'Unknown') END as sender,
+      m.text,
+      CASE WHEN m.text IS NULL OR m.text = '' THEN hex(m.attributedBody) ELSE NULL END as attributedBodyHex,
+      c.ROWID as chatId,
+      c.chat_identifier as chatIdentifier,
+      c.display_name as chatName,
+      (SELECT COUNT(*) FROM chat_handle_join WHERE chat_id = c.ROWID) as participantCount,
+      (SELECT COUNT(*) FROM message_attachment_join WHERE message_id = m.ROWID) as attachmentCount
+    FROM message m
+    LEFT JOIN handle h ON m.handle_id = h.ROWID
+    LEFT JOIN chat_message_join cmj ON m.ROWID = cmj.message_id
+    LEFT JOIN chat c ON cmj.chat_id = c.ROWID
+    WHERE m.ROWID IN (${ids.join(",")})
+    ORDER BY m.date DESC
+  `;
+  const rows = await safeSqlite3JsonAsync(MESSAGES_DB, query, { timeout: 60000 });
+  if (!Array.isArray(rows)) {
+    throw new Error("Unexpected sqlite3 result for messages");
+  }
+  return rows;
+}
+
+async function getMessages(indexedIds) {
   try {
-    let dateFilter = '';
-
-
-    if (sinceTimestamp) {
-      const macAbsoluteNs = (sinceTimestamp / 1000 - MAC_ABSOLUTE_EPOCH) * 1000000000;
-      dateFilter = `AND m.date >= ${macAbsoluteNs}`;
+    const hasBody = `((m.text IS NOT NULL AND m.text <> '') OR m.attributedBody IS NOT NULL)`;
+    const rows = await safeSqlite3JsonAsync(MESSAGES_DB, `SELECT m.ROWID as id FROM message m WHERE ${hasBody}`, { timeout: 60000 });
+    if (!Array.isArray(rows)) {
+      throw new Error("Unexpected sqlite3 result for message ids");
     }
+    const missing = rows.map(row => Number(row.id)).filter(id => !indexedIds.has(String(id))).sort((a, b) => b - a);
 
-    const query = `
-      SELECT
-        m.ROWID as id,
-        datetime(m.date/1000000000 + 978307200, 'unixepoch', 'localtime') as date,
-        m.date/1000000000 + 978307200 as dateTimestamp,
-        CASE WHEN m.is_from_me = 1 THEN 'Me' ELSE coalesce(h.id, 'Unknown') END as sender,
-        m.text,
-        CASE WHEN m.text IS NULL OR m.text = '' THEN hex(m.attributedBody) ELSE NULL END as attributedBodyHex,
-        c.ROWID as chatId,
-        c.chat_identifier as chatIdentifier,
-        c.display_name as chatName,
-        (SELECT COUNT(*) FROM chat_handle_join WHERE chat_id = c.ROWID) as participantCount,
-        (SELECT COUNT(*) FROM message_attachment_join WHERE message_id = m.ROWID) as attachmentCount
-      FROM message m
-      LEFT JOIN handle h ON m.handle_id = h.ROWID
-      LEFT JOIN chat_message_join cmj ON m.ROWID = cmj.message_id
-      LEFT JOIN chat c ON cmj.chat_id = c.ROWID
-      WHERE ((m.text IS NOT NULL AND m.text <> '') OR m.attributedBody IS NOT NULL)
-        ${dateFilter}
-      ORDER BY m.date DESC
-    `;
-    const results = await safeSqlite3JsonAsync(MESSAGES_DB, query, { timeout: 60000 });
-    if (!Array.isArray(results)) {
-      throw new Error("Unexpected sqlite3 result for messages");
+    const results = [];
+    for (let i = 0; i < missing.length; i += MESSAGE_IDS_PER_QUERY) {
+      results.push(...await getMessageRows(missing.slice(i, i + MESSAGE_IDS_PER_QUERY)));
     }
 
     let extractedCount = 0;
@@ -960,7 +967,7 @@ export async function rebuildIndex(sources = ["emails", "messages", "calendar"],
         results.indexed.emails = indexResult;
       } else if (source === "messages") {
         if (progressCallback) progressCallback("Indexing messages...");
-        const indexResult = await indexMessages(true);
+        const indexResult = await indexMessages();
         results.indexed.messages = indexResult;
       } else if (source === "calendar") {
         if (progressCallback) progressCallback("Indexing calendar...");
@@ -1314,33 +1321,25 @@ export async function indexEmails(progressCallback = null, forceFullScan = false
   return { indexed: finalIndexedPaths.size, added: indexedCount, ...staleCounts };
 }
 
-export async function indexMessages(forceFullScan = false) {
+export async function indexMessages() {
   await initDB();
-
-  const meta = loadIndexMeta();
-  const ONE_HOUR_MS = 60 * 60 * 1000;
-  const lastMessageIndexTime = forceFullScan ? null :
-    (meta.lastMessageIndexTime ? meta.lastMessageIndexTime - ONE_HOUR_MS : null);
-
-  const indexStartTime = Date.now();
-
-  let messages;
-  try {
-    messages = await getMessages(lastMessageIndexTime);
-  } catch (e) {
-    console.error(`Messages source read failed; skipping this cycle so the lookback timestamp is not advanced: ${e.message}`);
-    return { indexed: 0, added: 0, error: e.message };
-  }
-  console.error(`Found ${messages.length} messages${lastMessageIndexTime ? ' (incremental)' : ' (full scan)'}`);
 
   const indexed = (await getCachedIdSetsWithRetry("messages", ["id"])).id;
   console.error(`Already indexed: ${indexed.size} messages`);
+
+  let messages;
+  try {
+    messages = await getMessages(indexed);
+  } catch (e) {
+    console.error(`Messages source read failed; skipping this cycle: ${e.message}`);
+    return { indexed: 0, added: 0, error: e.message };
+  }
+  console.error(`Found ${messages.length} messages`);
 
   const toIndex = messages.filter(m => !indexed.has(String(m.id)));
   console.error(`Need to index: ${toIndex.length} messages`);
 
   if (toIndex.length === 0) {
-    saveIndexMeta({ ...meta, lastMessageIndexTime: indexStartTime });
     return { indexed: indexed.size, added: 0 };
   }
 
@@ -1454,8 +1453,6 @@ export async function indexMessages(forceFullScan = false) {
       await new Promise(r => setTimeout(r, BATCH_DELAY_MS));
     }
   }
-
-  saveIndexMeta({ ...meta, lastMessageIndexTime: indexStartTime });
 
   return { indexed: indexed.size, added: addedCount };
 }
