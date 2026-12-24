@@ -147,7 +147,9 @@ describe('stale email rows after Mail moves its folders', () => {
     }
   })
 
-  it('removes mail that has stayed missing for the whole wait', async () => {
+  it('removes mail that has stayed missing for the whole wait, even across a restart', async () => {
+    vi.resetModules()
+    indexer = await import('../../indexer.js')
     const result = await laterBy(7, () => indexer.indexEmails())
     expect(result.removed).toBe(1)
     const after = await rows()

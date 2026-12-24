@@ -355,8 +355,21 @@ function readEmlxMessageId(filePath) {
 const STALE_EMAIL_CHUNK = 500;
 const STALE_EMAIL_REMOVAL_WAIT_MS = 6 * 60 * 60 * 1000;
 const STALE_EMAIL_RECHECK_MS = 10 * 60 * 1000;
-const emailMissingSince = new Map();
+const STALE_EMAIL_FILE = `${META_FILE}.missing-email.json`;
+const OTHER_SOURCES_REFRESH_MS = 5 * 60 * 1000;
 let lastStaleEmailCheck = 0;
+
+function loadEmailMissingSince() {
+  try {
+    return new Map(Object.entries(JSON.parse(fs.readFileSync(STALE_EMAIL_FILE, "utf-8"))));
+  } catch {
+    return new Map();
+  }
+}
+
+function saveEmailMissingSince(missingSince) {
+  fs.writeFileSync(STALE_EMAIL_FILE, JSON.stringify(Object.fromEntries(missingSince)), { mode: 0o600 });
+}
 
 function emailFileGone(filePath) {
   try {
@@ -388,9 +401,10 @@ async function reconcileStaleEmailRows(indexedPaths) {
     await letTimersRun();
     if (emailFileGone(p)) missing.add(p);
   }
-  for (const p of emailMissingSince.keys()) {
-    if (!missing.has(p)) emailMissingSince.delete(p);
-  }
+  const emailMissingSince = loadEmailMissingSince();
+  const cameBack = [...emailMissingSince.keys()].filter(p => !missing.has(p));
+  for (const p of cameBack) emailMissingSince.delete(p);
+  if (cameBack.length > 0) saveEmailMissingSince(emailMissingSince);
   if (missing.size === 0 || !tables.emails) return null;
 
   const now = Date.now();
@@ -455,6 +469,7 @@ async function reconcileStaleEmailRows(indexedPaths) {
       waiting++;
     }
   }
+  saveEmailMissingSince(emailMissingSince);
 
   const inList = (paths) => `\`filePath\` IN (${paths.map(lanceStringLiteral).join(", ")})`;
   let repathed = 0;
@@ -1029,7 +1044,7 @@ async function getCachedIdSetsWithRetry(tableName, fields, maxRetries = 3) {
 }
 
 
-export async function indexEmails(progressCallback = null, forceFullScan = false) {
+export async function indexEmails(progressCallback = null, forceFullScan = false, betweenBatches = null) {
   await initDB();
 
   const meta = loadIndexMeta();
@@ -1122,6 +1137,7 @@ export async function indexEmails(progressCallback = null, forceFullScan = false
 
   const totalBatches = Math.ceil(toIndex.length / BATCH_SIZE);
   const startProcessTime = Date.now();
+  let lastOtherSourcesRefresh = startProcessTime;
   console.error(`\nProcessing ${toIndex.length} emails in ${totalBatches} batches (batch size: ${BATCH_SIZE})...`);
 
   for (let i = 0; i < toIndex.length; i += BATCH_SIZE) {
@@ -1257,6 +1273,11 @@ export async function indexEmails(progressCallback = null, forceFullScan = false
 
     if (progressCallback) {
       progressCallback(`emails-batch-${processed}/${toIndex.length}`);
+    }
+
+    if (betweenBatches && Date.now() - lastOtherSourcesRefresh >= OTHER_SOURCES_REFRESH_MS) {
+      lastOtherSourcesRefresh = Date.now();
+      await betweenBatches().catch(e => console.error(`Refresh during the email pass failed: ${e.message}`));
     }
 
     if (i + BATCH_SIZE < toIndex.length) {
@@ -1554,7 +1575,10 @@ export async function indexAll(progressCallback = null) {
   console.error("Starting full index...");
 
   if (progressCallback) progressCallback('emails-start');
-  const emailResult = await indexEmails(progressCallback);
+  const emailResult = await indexEmails(progressCallback, false, async () => {
+    await indexMessages();
+    await indexCalendar();
+  });
   if (progressCallback) progressCallback('emails-complete');
 
   if (progressCallback) progressCallback('messages-start');
