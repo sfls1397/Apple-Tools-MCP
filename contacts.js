@@ -353,7 +353,7 @@ export function searchContacts(query, limit = 30) {
 
 export function lookupContact(identifier) {
   if (!identifier) return null;
-  const wanted = (/<([^<>]+)>\s*$/.exec(identifier)?.[1] ?? identifier).trim();
+  const wanted = (/<([^<>]+)>\s*$/.exec(identifier)?.[1] ?? identifier).trim().replace(/^mailto:/i, "");
   if (!wanted) return null;
 
   const matches = wanted.includes("@")
