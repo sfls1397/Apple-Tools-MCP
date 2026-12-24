@@ -102,7 +102,9 @@ async function getEmbedder() {
   if (!embeddingPipeline) {
     console.error("Loading embedding model (first time may take a minute)...");
     const { pipeline } = await import("@huggingface/transformers");
-    embeddingPipeline = await pipeline("feature-extraction", "Xenova/all-MiniLM-L6-v2");
+    embeddingPipeline = await pipeline("feature-extraction", "Xenova/all-MiniLM-L6-v2", {
+      session_options: { enableMemPattern: false }
+    });
     console.error("Embedding model loaded.");
   }
   return embeddingPipeline;
@@ -115,6 +117,7 @@ export async function embed(text) {
 }
 
 const EMBEDDING_DIM = 384;
+const EMBEDDING_CALL_SIZE = 8;
 
 function withTimeout(promise, timeoutMs, operation = "Operation") {
   let timer;
@@ -136,17 +139,19 @@ export async function embedBatch(texts) {
   const EMBEDDING_TIMEOUT_MS = 30000;
 
   try {
-    const result = await withTimeout(
-      embedder(texts, { pooling: "mean", normalize: true }),
-      EMBEDDING_TIMEOUT_MS,
-      "Batch embedding"
-    );
-
     const embeddings = [];
-    for (let i = 0; i < texts.length; i++) {
-      const start = i * EMBEDDING_DIM;
-      const end = start + EMBEDDING_DIM;
-      embeddings.push(Array.from(result.data.slice(start, end)));
+    for (let first = 0; first < texts.length; first += EMBEDDING_CALL_SIZE) {
+      const group = texts.slice(first, first + EMBEDDING_CALL_SIZE);
+      const result = await withTimeout(
+        embedder(group, { pooling: "mean", normalize: true }),
+        EMBEDDING_TIMEOUT_MS,
+        "Batch embedding"
+      );
+      for (let i = 0; i < group.length; i++) {
+        const start = i * EMBEDDING_DIM;
+        const end = start + EMBEDDING_DIM;
+        embeddings.push(Array.from(result.data.slice(start, end)));
+      }
     }
     return embeddings;
   } catch (error) {
@@ -241,6 +246,10 @@ function getMailboxPriority(filePath) {
   return MAILBOX_PRIORITY[mailbox] ?? 50;
 }
 
+function copyOutOfEmail(text) {
+  return Buffer.from(text).toString();
+}
+
 function parseEmlx(filePath) {
   try {
     const rawContent = fs.readFileSync(filePath, "utf-8");
@@ -291,7 +300,7 @@ function parseEmlx(filePath) {
     const isFlagged = !!flaggedMatch;
 
     const searchText = `From: ${fromRaw}\nTo: ${toRaw}\nSubject: ${subject}\n${body}`.substring(0, 1000);
-    const messageId = messageIdMatch?.[1]?.trim() || "";
+    const messageId = copyOutOfEmail(messageIdMatch?.[1]?.trim() || "");
 
     const hasMinimalContent = subject.length > 0 || fromRaw.length > 0 || searchText.length > 10;
 
@@ -342,7 +351,7 @@ function readEmlxMessageId(filePath) {
       content = content.slice(firstNewline + 1);
     }
     const match = unfoldRfc822Headers(content).match(/^Message-ID:\s*(.+)$/im);
-    return match?.[1]?.trim() || "";
+    return copyOutOfEmail(match?.[1]?.trim() || "");
   } catch {
     return "";
   } finally {
