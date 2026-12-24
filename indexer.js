@@ -70,6 +70,7 @@ function saveIndexMeta(meta) {
   fs.writeFileSync(META_FILE, JSON.stringify(meta, null, 2));
 }
 const MESSAGES_DB = path.join(process.env.HOME, "Library", "Messages", "chat.db");
+const MAX_MESSAGE_IDS_IN_QUERY = 5000;
 const CALENDAR_DB = path.join(process.env.HOME, "Library", "Group Containers", "group.com.apple.calendar", "Calendar.sqlitedb");
 const BATCH_SIZE = 64;
 const BATCH_DELAY_MS = 0;
@@ -678,14 +679,19 @@ function extractTextFromAttributedBody(buffer) {
   }
 }
 
-async function getMessages(sinceTimestamp = null) {
+async function getMessages(indexedIds) {
   try {
-    let dateFilter = '';
+    const hasBody = `((m.text IS NOT NULL AND m.text <> '') OR m.attributedBody IS NOT NULL)`;
+    let idFilter = '';
 
-
-    if (sinceTimestamp) {
-      const macAbsoluteNs = (sinceTimestamp / 1000 - MAC_ABSOLUTE_EPOCH) * 1000000000;
-      dateFilter = `AND m.date >= ${macAbsoluteNs}`;
+    if (indexedIds.size > 0) {
+      const rows = await safeSqlite3JsonAsync(MESSAGES_DB, `SELECT m.ROWID as id FROM message m WHERE ${hasBody}`, { timeout: 60000 });
+      if (!Array.isArray(rows)) {
+        throw new Error("Unexpected sqlite3 result for message ids");
+      }
+      const missing = rows.map(row => Number(row.id)).filter(id => !indexedIds.has(String(id)));
+      if (missing.length === 0) return [];
+      if (missing.length <= MAX_MESSAGE_IDS_IN_QUERY) idFilter = `AND m.ROWID IN (${missing.join(",")})`;
     }
 
     const query = `
@@ -705,8 +711,8 @@ async function getMessages(sinceTimestamp = null) {
       LEFT JOIN handle h ON m.handle_id = h.ROWID
       LEFT JOIN chat_message_join cmj ON m.ROWID = cmj.message_id
       LEFT JOIN chat c ON cmj.chat_id = c.ROWID
-      WHERE ((m.text IS NOT NULL AND m.text <> '') OR m.attributedBody IS NOT NULL)
-        ${dateFilter}
+      WHERE ${hasBody}
+        ${idFilter}
       ORDER BY m.date DESC
     `;
     const results = await safeSqlite3JsonAsync(MESSAGES_DB, query, { timeout: 60000 });
@@ -960,7 +966,7 @@ export async function rebuildIndex(sources = ["emails", "messages", "calendar"],
         results.indexed.emails = indexResult;
       } else if (source === "messages") {
         if (progressCallback) progressCallback("Indexing messages...");
-        const indexResult = await indexMessages(true);
+        const indexResult = await indexMessages();
         results.indexed.messages = indexResult;
       } else if (source === "calendar") {
         if (progressCallback) progressCallback("Indexing calendar...");
@@ -1314,33 +1320,25 @@ export async function indexEmails(progressCallback = null, forceFullScan = false
   return { indexed: finalIndexedPaths.size, added: indexedCount, ...staleCounts };
 }
 
-export async function indexMessages(forceFullScan = false) {
+export async function indexMessages() {
   await initDB();
-
-  const meta = loadIndexMeta();
-  const ONE_HOUR_MS = 60 * 60 * 1000;
-  const lastMessageIndexTime = forceFullScan ? null :
-    (meta.lastMessageIndexTime ? meta.lastMessageIndexTime - ONE_HOUR_MS : null);
-
-  const indexStartTime = Date.now();
-
-  let messages;
-  try {
-    messages = await getMessages(lastMessageIndexTime);
-  } catch (e) {
-    console.error(`Messages source read failed; skipping this cycle so the lookback timestamp is not advanced: ${e.message}`);
-    return { indexed: 0, added: 0, error: e.message };
-  }
-  console.error(`Found ${messages.length} messages${lastMessageIndexTime ? ' (incremental)' : ' (full scan)'}`);
 
   const indexed = (await getCachedIdSetsWithRetry("messages", ["id"])).id;
   console.error(`Already indexed: ${indexed.size} messages`);
+
+  let messages;
+  try {
+    messages = await getMessages(indexed);
+  } catch (e) {
+    console.error(`Messages source read failed; skipping this cycle: ${e.message}`);
+    return { indexed: 0, added: 0, error: e.message };
+  }
+  console.error(`Found ${messages.length} messages`);
 
   const toIndex = messages.filter(m => !indexed.has(String(m.id)));
   console.error(`Need to index: ${toIndex.length} messages`);
 
   if (toIndex.length === 0) {
-    saveIndexMeta({ ...meta, lastMessageIndexTime: indexStartTime });
     return { indexed: indexed.size, added: 0 };
   }
 
@@ -1454,8 +1452,6 @@ export async function indexMessages(forceFullScan = false) {
       await new Promise(r => setTimeout(r, BATCH_DELAY_MS));
     }
   }
-
-  saveIndexMeta({ ...meta, lastMessageIndexTime: indexStartTime });
 
   return { indexed: indexed.size, added: addedCount };
 }
