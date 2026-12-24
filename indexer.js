@@ -246,6 +246,10 @@ function getMailboxPriority(filePath) {
   return MAILBOX_PRIORITY[mailbox] ?? 50;
 }
 
+function copyOutOfEmail(text) {
+  return Buffer.from(text).toString();
+}
+
 function parseEmlx(filePath) {
   try {
     const rawContent = fs.readFileSync(filePath, "utf-8");
@@ -296,7 +300,7 @@ function parseEmlx(filePath) {
     const isFlagged = !!flaggedMatch;
 
     const searchText = `From: ${fromRaw}\nTo: ${toRaw}\nSubject: ${subject}\n${body}`.substring(0, 1000);
-    const messageId = messageIdMatch?.[1]?.trim() || "";
+    const messageId = copyOutOfEmail(messageIdMatch?.[1]?.trim() || "");
 
     const hasMinimalContent = subject.length > 0 || fromRaw.length > 0 || searchText.length > 10;
 
@@ -347,7 +351,7 @@ function readEmlxMessageId(filePath) {
       content = content.slice(firstNewline + 1);
     }
     const match = unfoldRfc822Headers(content).match(/^Message-ID:\s*(.+)$/im);
-    return match?.[1]?.trim() || "";
+    return copyOutOfEmail(match?.[1]?.trim() || "");
   } catch {
     return "";
   } finally {
