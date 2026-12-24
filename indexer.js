@@ -2119,6 +2119,7 @@ export function getRecurringEvents(limit = 20) {
     const fetchLimit = safeLimit + 1;
     const query = buildRecurringEventsQuery(localTodayStartMac(), fetchLimit);
     const events = withCalendarCopy((dbPath) => {
+      assertOccurrenceCache(dbPath);
       return safeSqlite3Json(dbPath, query, { timeout: 30000 });
     });
     const hasMore = events.length > safeLimit;

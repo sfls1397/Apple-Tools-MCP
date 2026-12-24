@@ -16,6 +16,7 @@ import re
 import shlex
 import shutil
 import signal
+import socket
 import sqlite3
 import stat
 import subprocess
@@ -110,7 +111,7 @@ const note = (name, value) => {
   if (typeof value !== 'string' || value === process.execPath || !path.isAbsolute(value) || value.includes('\\n')) return;
   if ((value + '/').startsWith(real + '/') && !(value + '/').startsWith(tree + '/')) found[name] = value;
 };
-const ask = { 'lib/writeBridge.js': ['defaultSocketPath'], 'lib/mailFind.js': ['envelopeIndexPath'], 'lib/eventKitSession.js': ['sessionPaths', 'workerScriptPath'], 'lib/validators.js': ['getValidatedHome', 'getAppleToolsDir'] };
+const ask = { 'lib/writeBridge.js': ['defaultSocketPath'], 'lib/mailFind.js': ['envelopeIndexPath'], 'lib/eventKitSession.js': ['sessionPaths', 'workerScriptPath'] };
 for (const file of ['indexer.js', 'contacts.js', 'lib/config.js', 'lib/permissions.js', ...Object.keys(ask)]) {
   if (!fs.existsSync(path.join(tree, file))) continue;
   const module = await import(pathToFileURL(path.join(tree, file)).href);
@@ -448,10 +449,15 @@ class Bench:
         self.policy = policy(scratch, [tree, modules, node], [tree / 'tests', tree / '.git'], self.real)
         self.saved = dict(real_home=self.real, checkout=tree, home=self.home, node=node)
         self.client = None
+        self.listener = socket.socket(socket.AF_UNIX)
+        self.socket_folder = tempfile.TemporaryDirectory(prefix='try-', dir='/tmp')
 
     def build(self):
         for name in ('home/.apple-tools-mcp', 'tmp', 'log', 'stand-ins'):
             (self.scratch / name).mkdir(parents=True)
+        self.saved['listening_socket'] = Path(self.socket_folder.name) / 's'
+        self.listener.bind(str(self.saved['listening_socket']))
+        self.listener.listen()
         for name in REFUSING:
             shutil.copy(STAND_INS / 'refuse', self.scratch / 'stand-ins' / name)
         seed = dict(json.loads((PARTS / 'sample.json').read_text()), **self.scenario.get('seed', {}))
@@ -529,6 +535,8 @@ class Bench:
         return f'the index was not ready after {READY_SECONDS} seconds'
 
     def leave(self):
+        self.listener.close()
+        self.socket_folder.cleanup()
         if not self.client:
             return 'not started'
         said = self.client.leave()

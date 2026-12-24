@@ -28,7 +28,7 @@ All shell execution uses `spawnSync` with `shell: false`. Provides `safeSqlite3(
 
 ### lib/validators.js -- Security and Input Validation
 
-Centralizes injection prevention: path traversal checks, AppleScript/SQL escaping, LanceDB ID allowlisting, ReDoS-safe regex helpers (`safeMatch`/`safeReplace`), and an iterative HTML tag stripper (no regex).
+Centralizes injection prevention: path traversal checks, AppleScript/SQL escaping, LanceDB ID allowlisting, a ReDoS-safe regex helper (`safeMatch`), and an iterative HTML tag stripper (no regex).
 
 ### lib/audit.js -- Index Integrity Auditor
 
@@ -136,7 +136,7 @@ Reads and writes hit different gates and must not be conflated. Contacts and Cal
 - **Write tool pattern**: validate args -> `planWrite()` (dry_run / confirm gate) -> build escaped script -> `runAppleScript()` -> message naming ids and recipients, never bodies
 - **Exports**: Named exports only, never default exports
 - **Branching**: Changes use a branch and pull request into `main`
-- **CI/CD**: GitHub Release `published` triggers npm Trusted Publishing through OIDC after the macOS unit/security test gate. Privacy scanning covers full Git history on push/PR and package contents before publish. A Test and Publish run can fail after 15 minutes with no step run because GitHub had no free macOS runner (annotation `not acquired by Runner`): read the annotation, then rerun the failed job (`gh run rerun <run> --failed`); it can take more than one try.
+- **CI/CD**: GitHub Release `published` triggers npm Trusted Publishing through OIDC after the macOS unit/security test gate. Privacy scanning covers full Git history on push/PR and package contents before publish. A Test and Publish run can fail after 15 minutes with no step run because GitHub had no free macOS runner (annotation `not acquired by Runner`): read the annotation, then rerun the failed job (`gh run rerun <run> --failed`); it can take more than one try. Stop rerunning once a newer release exists: `prepublishOnly` (`scripts/check-publish-order.js`) refuses a version that npm or a newer `v*` tag is already past, so an older release can't move npm `latest` back.
 - **Security pattern**: All subprocess execution goes through `lib/shell.js` wrappers with `shell: false`; all user input goes through `lib/validators.js`
 - **Test graceful skipping**: Tests use `describe.skipIf(!condition)` to skip when macOS data sources are unavailable
 - **Daemon mode changes**: `tests/unit/indexer-bridge-isolation.test.js` is the production-entrypoint regression (disposable HOME, stalled or blocked index worker, `dry_run` mail preview only, never a send). Run it before the first exact-head gate whenever you split or rename a daemon mode; keep it passing and extend it rather than replacing it.

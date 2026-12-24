@@ -1537,7 +1537,7 @@ function createServer() {
           break;
 
         case "calendar_recurring":
-          result = formatRecurringEventsResults(getRecurringEvents(validateLimit(args?.limit, 30, 100)));
+          result = formatRecurringEventsResults(requireCalendarRead(getRecurringEvents(validateLimit(args?.limit, 30, 100)), "recurring"));
           break;
 
 

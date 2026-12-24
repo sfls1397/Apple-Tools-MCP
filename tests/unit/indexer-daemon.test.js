@@ -79,6 +79,12 @@ describe('MCP stdio vs indexer daemon runtime', () => {
 })
 
 describe('stdio server', () => {
+  let child
+
+  afterEach(() => {
+    child?.kill('SIGKILL')
+  })
+
   it('answers a tools/call that is still running when the pipe closes', async () => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'atm-drain-'))
     try {
@@ -90,7 +96,7 @@ describe('stdio server', () => {
         { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'audit_index', arguments: {} } }
       ].map((m) => JSON.stringify(m)).join('\n') + '\n'
       const ids = await new Promise((resolve, reject) => {
-        const child = spawn(process.execPath, [path.join(root, 'index.js')], { env: { PATH: process.env.PATH, HOME: home }, stdio: ['pipe', 'pipe', 'ignore'] })
+        child = spawn(process.execPath, [path.join(root, 'index.js')], { env: { PATH: process.env.PATH, HOME: home }, stdio: ['pipe', 'pipe', 'ignore'] })
         let stdout = ''
         child.stdout.on('data', (b) => { stdout += b })
         child.on('error', reject)

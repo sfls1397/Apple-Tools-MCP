@@ -17,6 +17,7 @@ CREATE TABLE CalendarItem (ROWID INTEGER PRIMARY KEY, summary TEXT, location_id 
   end_date REAL, all_day INTEGER, calendar_id INTEGER, has_recurrences INTEGER, unique_identifier TEXT);
 CREATE TABLE OccurrenceCache (day REAL, event_id INTEGER, calendar_id INTEGER, store_id INTEGER, occurrence_date REAL,
   occurrence_start_date REAL, occurrence_end_date REAL, latest_possible_alarm REAL, earliest_possible_alarm REAL, next_reminder_date REAL);
+CREATE TABLE Recurrence (ROWID INTEGER PRIMARY KEY, owner_id INTEGER);
 INSERT INTO Calendar VALUES (1, 'Calendar'), (2, 'US Holidays'), (3, 'Found in Mail'), (4, 'Night');
 `
 
@@ -125,7 +126,6 @@ describe('calendar reads', () => {
 
   it('calendar_recurring counts today\'s occurrence, morning and evening', () => {
     writeDb(nov12Sql() + `
-      CREATE TABLE Recurrence (ROWID INTEGER PRIMARY KEY, owner_id INTEGER);
       INSERT INTO Recurrence VALUES (1, 1), (2, 4), (3, 5);`)
     at(BRIEF_TIME)
     const result = indexer.getRecurringEvents(10)
@@ -167,6 +167,8 @@ describe('calendar reads', () => {
     }
     expect(await slots('2026-09-01')).toEqual([['12:00 AM', 23 * 60]])
     expect(await slots('2026-09-02')).toEqual([['1:00 AM', 23 * 60]])
+    const whole = await search.calculateFreeTime('2026-09-03', { startHour: 0, endHour: 24, calendarName: 'Night' })
+    expect([whole.freeSlots[0].end, whole.workingHours]).toEqual(['12:00 AM', '12:00 AM - 12:00 AM'])
   })
 
   it('a calendar that cannot be read is an error, never an empty day', async () => {
@@ -186,6 +188,8 @@ describe('calendar reads', () => {
       const upcoming = indexer.getUpcomingEvents(5)
       expect(upcoming.error, name).toBeTruthy()
       expect(() => search.requireCalendarRead(upcoming), name).toThrow(/upcoming/i)
+      const recurring = indexer.getRecurringEvents(5)
+      expect(() => search.requireCalendarRead(recurring, 'recurring'), name).toThrow(/recurring/i)
     }
   })
 })
