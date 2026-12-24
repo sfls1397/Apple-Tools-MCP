@@ -46,7 +46,7 @@ Usage: `node scripts/audit-index.js [--sources emails,messages] [--max-items 50]
 - `ZUNIQUEID` is the Contacts.app person id the write tools address contacts by. A schema without it must still load contacts for search.
 - Memory bounds: at most 50,000 contacts, 10 emails and 10 phones per contact, so a very large contacts database cannot exhaust memory. The lookup maps are cached for 5 minutes.
 - Phone numbers are normalized to digits, keeping a leading `+` for international numbers; a US number is reduced to 10 digits by dropping the leading 1, and the `+` is kept only when no leading 1 was dropped.
-- Name lookup tries an exact full name first, then first name, nickname and partial matches; `lookupContact` tries email (the most specific), then phone, then name. An identifier with `@` matches a name only exactly, so an unknown address never returns a person whose name is part of it.
+- Name lookup tries an exact full name first, then first name, nickname and partial matches; `lookupContact` tries email (the most specific), then phone, then name. An identifier with `@` (the address inside `<>` when there is one) matches only a saved address or an exact name, so an unknown address never returns a person whose name or phone number is part of it.
 
 ## Gate scripts (`.githooks`, `.security`, `.cursor`)
 

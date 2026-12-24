@@ -353,19 +353,13 @@ export function searchContacts(query, limit = 30) {
 
 export function lookupContact(identifier) {
   if (!identifier) return null;
+  const wanted = (/<([^<>]+)>\s*$/.exec(identifier)?.[1] ?? identifier).trim();
+  if (!wanted) return null;
 
-  let contact = resolveEmail(identifier);
-  if (contact) return contact;
-
-  contact = resolvePhone(identifier);
-  if (contact) return contact;
-
-  const nameMatches = identifier.includes("@") ? resolveByExactName(identifier) : resolveByName(identifier);
-  if (nameMatches.length > 0) {
-    return nameMatches[0];
-  }
-
-  return null;
+  const matches = wanted.includes("@")
+    ? [resolveEmail(wanted), ...resolveByExactName(wanted)]
+    : [resolvePhone(wanted), ...resolveByName(wanted)];
+  return matches.find(Boolean) ?? null;
 }
 
 export function formatContact(contact) {
