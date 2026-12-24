@@ -450,11 +450,12 @@ class Bench:
         self.saved = dict(real_home=self.real, checkout=tree, home=self.home, node=node)
         self.client = None
         self.listener = socket.socket(socket.AF_UNIX)
+        self.socket_folder = tempfile.TemporaryDirectory(prefix='try-', dir='/tmp')
 
     def build(self):
         for name in ('home/.apple-tools-mcp', 'tmp', 'log', 'stand-ins'):
             (self.scratch / name).mkdir(parents=True)
-        self.saved['listening_socket'] = self.scratch / 's'
+        self.saved['listening_socket'] = Path(self.socket_folder.name) / 's'
         self.listener.bind(str(self.saved['listening_socket']))
         self.listener.listen()
         for name in REFUSING:
@@ -535,6 +536,7 @@ class Bench:
 
     def leave(self):
         self.listener.close()
+        self.socket_folder.cleanup()
         if not self.client:
             return 'not started'
         said = self.client.leave()
