@@ -582,8 +582,8 @@ function readFullEmail(filePath, { offset, maxChars } = {}) {
     }
 
     if (!fs.existsSync(validatedPath)) {
-      return "Email file not found. The search index may hold this email's old path " +
-        "(Mail moved or rebuilt its folders); the indexer re-paths moved mail on its next pass. " +
+      return "Email file not found. Mail moved or deleted it since it was indexed; " +
+        "the indexer re-paths moved mail within minutes and drops deleted mail after 6 hours. " +
         "Run mail_search again, or find the message with mail_find by subject or sender.";
     }
 

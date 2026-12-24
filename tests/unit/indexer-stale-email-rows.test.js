@@ -40,6 +40,15 @@ function ageFile (file, days) {
   fs.utimesSync(file, t, t)
 }
 
+async function laterBy (hours, run) {
+  vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + hours * 60 * 60 * 1000 })
+  try {
+    return await run()
+  } finally {
+    vi.useRealTimers()
+  }
+}
+
 async function rows () {
   const table = await indexer.getOpenTable('emails')
   return table.query().toArray()
@@ -81,7 +90,7 @@ describe('stale email rows after Mail moves its folders', () => {
     expect(result).toMatchObject({ indexed: 4, added: 4 })
   })
 
-  it('re-paths moved mail without re-embedding, drops deleted mail, and indexes old relocated files', async () => {
+  it('re-paths moved mail without re-embedding, keeps missing mail for now, and indexes old relocated files', async () => {
     const before = new Map((await rows()).map(r => [r.messageId, Array.from(r.vector)]))
 
     fs.rmSync(path.join(acct, 'INBOX.mbox', 'OLD-UUID'), { recursive: true })
@@ -103,14 +112,14 @@ describe('stale email rows after Mail moves its folders', () => {
     embedCalls.texts = 0
     const result = await indexer.indexEmails()
     expect(result.repathed).toBe(3)
-    expect(result.removed).toBe(1)
+    expect(result.removed).toBe(0)
     expect(result.added).toBe(1)
     expect(embedCalls.texts).toBe(1)
 
     const after = await rows()
-    expect(after).toHaveLength(4)
+    expect(after).toHaveLength(5)
     const byId = new Map(after.map(r => [r.messageId, r]))
-    expect([...byId.keys()].sort()).toEqual(['<four@example.com>', '<one@example.com>', '<six@example.com>', '<two@example.com>'])
+    expect([...byId.keys()].sort()).toEqual(['<four@example.com>', '<one@example.com>', '<six@example.com>', '<three@example.com>', '<two@example.com>'])
     expect(byId.get('<one@example.com>').filePath).toBe(path.join(inbox, '901.emlx'))
     expect(byId.get('<one@example.com>').mailbox).toBe('INBOX')
     expect(byId.get('<two@example.com>').filePath).toBe(path.join(inbox, '902.emlx'))
@@ -119,7 +128,7 @@ describe('stale email rows after Mail moves its folders', () => {
     for (const id of ['<one@example.com>', '<two@example.com>', '<four@example.com>']) {
       expect(Array.from(byId.get(id).vector)).toEqual(before.get(id))
     }
-    for (const r of after) expect(fs.existsSync(r.filePath)).toBe(true)
+    expect(after.filter(r => !fs.existsSync(r.filePath)).map(r => r.messageId)).toEqual(['<three@example.com>'])
   })
 
   it('the next quiet pass takes the early exit with no ID reads', async () => {
@@ -130,12 +139,22 @@ describe('stale email rows after Mail moves its folders', () => {
     try {
       embedCalls.texts = 0
       const result = await indexer.indexEmails()
-      expect(result).toEqual({ indexed: 4, added: 0 })
+      expect(result).toEqual({ indexed: 5, added: 0 })
       expect(idReads).toBe(0)
       expect(embedCalls.texts).toBe(0)
     } finally {
       table.query = origQuery
     }
+  })
+
+  it('removes mail that has stayed missing for the whole wait, even across a restart', async () => {
+    vi.resetModules()
+    indexer = await import('../../indexer.js')
+    const result = await laterBy(7, () => indexer.indexEmails())
+    expect(result.removed).toBe(1)
+    const after = await rows()
+    expect(after.map(r => r.messageId).sort()).toEqual(['<four@example.com>', '<one@example.com>', '<six@example.com>', '<two@example.com>'])
+    for (const r of after) expect(fs.existsSync(r.filePath)).toBe(true)
   })
 
   it('a path with a backslash or quote is re-pathed, and an unreadable mailbox keeps its rows', async () => {
@@ -258,5 +277,100 @@ describe('stale email rows that share one Message-ID', () => {
     }
     expect(slowCalls).toBeGreaterThanOrEqual(12)
     expect(longestWithoutTimer).toBeLessThanOrEqual(2)
+  })
+})
+
+describe('mail index while Mail is moving files or a full scan is cut off', () => {
+  let moveTmp
+  let moveAcct
+  const moveSaved = {}
+  const COUNT = 70
+  const ids = Array.from({ length: COUNT }, (_, n) => `<move${n}@example.com>`)
+  const fileIn = (folder, n) => path.join(moveAcct, 'INBOX.mbox', folder, 'Data', 'Messages', `${n + 1}.emlx`)
+
+  function writeOld (file, n) {
+    writeEmlx(file, { messageId: ids[n], subject: `Moving fixture ${n}` })
+    ageFile(file, 30)
+  }
+
+  function move (from, to, n) {
+    fs.mkdirSync(path.dirname(fileIn(to, n)), { recursive: true })
+    fs.renameSync(fileIn(from, n), fileIn(to, n))
+  }
+
+  beforeAll(async () => {
+    moveTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'atm-moving-mail-'))
+    for (const k of ['HOME', 'APPLE_TOOLS_INDEX_DIR', 'APPLE_TOOLS_META_FILE', 'APPLE_TOOLS_INDEX_DAYS_BACK']) moveSaved[k] = process.env[k]
+    process.env.HOME = moveTmp
+    process.env.APPLE_TOOLS_INDEX_DAYS_BACK = '0'
+    process.env.APPLE_TOOLS_INDEX_DIR = path.join(moveTmp, 'index')
+    process.env.APPLE_TOOLS_META_FILE = path.join(moveTmp, 'index-meta.json')
+    moveAcct = path.join(moveTmp, 'Library', 'Mail', 'V10', 'ACCT')
+    for (let n = 0; n < COUNT; n++) writeOld(fileIn('FIRST', n), n)
+    origError = console.error
+    console.error = () => {}
+    vi.resetModules()
+    indexer = await import('../../indexer.js')
+    await indexer.indexEmails()
+  })
+
+  afterAll(() => {
+    console.error = origError
+    for (const [k, v] of Object.entries(moveSaved)) {
+      if (v === undefined) delete process.env[k]
+      else process.env[k] = v
+    }
+    fs.rmSync(moveTmp, { recursive: true, force: true })
+  })
+
+  it('keeps every row while most files are in flight, then re-paths them without re-embedding', async () => {
+    const aside = path.join(moveTmp, 'in-flight')
+    fs.mkdirSync(aside)
+    for (let n = 1; n < COUNT; n++) fs.renameSync(fileIn('FIRST', n), path.join(aside, `${n}`))
+
+    let result = await indexer.indexEmails()
+    expect(result.removed).toBe(0)
+    expect(await rows()).toHaveLength(COUNT)
+
+    fs.mkdirSync(path.dirname(fileIn('SECOND', 0)), { recursive: true })
+    for (let n = 1; n < COUNT; n++) fs.renameSync(path.join(aside, `${n}`), fileIn('SECOND', n))
+    embedCalls.texts = 0
+    result = await laterBy(1, () => indexer.indexEmails())
+    expect(result.repathed).toBe(COUNT - 1)
+    expect(result.removed).toBe(0)
+    expect(embedCalls.texts).toBe(0)
+    const after = await rows()
+    expect(after).toHaveLength(COUNT)
+    for (const r of after) expect(fs.existsSync(r.filePath)).toBe(true)
+  })
+
+  it('a rebuild cut off part way is finished by the next pass, even for old mail', async () => {
+    await indexer.clearEmailsTable()
+    const cutOff = () => { throw new Error('cut off') }
+    await expect(indexer.indexEmails(cutOff, true)).rejects.toThrow('cut off')
+    expect((await rows()).length).toBeLessThan(COUNT)
+
+    await indexer.indexEmails()
+    expect((await rows()).map(r => r.messageId).sort()).toEqual([...ids].sort())
+  })
+
+  it('mail that moves during a full scan is picked up by the next pass', async () => {
+    await indexer.clearEmailsTable()
+    let moved = false
+    await indexer.indexEmails(() => {
+      if (moved) return
+      moved = true
+      for (const folder of ['FIRST', 'SECOND']) {
+        for (let n = 0; n < COUNT; n++) {
+          if (fs.existsSync(fileIn(folder, n))) move(folder, 'THIRD', n)
+        }
+      }
+    }, true)
+    expect((await rows()).length).toBeLessThan(COUNT)
+
+    await indexer.indexEmails()
+    const after = await rows()
+    expect(after.map(r => r.messageId).sort()).toEqual([...ids].sort())
+    for (const r of after) expect(fs.existsSync(r.filePath)).toBe(true)
   })
 })

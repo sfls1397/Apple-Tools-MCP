@@ -353,6 +353,23 @@ function readEmlxMessageId(filePath) {
 }
 
 const STALE_EMAIL_CHUNK = 500;
+const STALE_EMAIL_REMOVAL_WAIT_MS = 6 * 60 * 60 * 1000;
+const STALE_EMAIL_RECHECK_MS = 10 * 60 * 1000;
+const STALE_EMAIL_FILE = `${META_FILE}.missing-email.json`;
+const OTHER_SOURCES_REFRESH_MS = 5 * 60 * 1000;
+let lastStaleEmailCheck = 0;
+
+function loadEmailMissingSince() {
+  try {
+    return new Map(Object.entries(JSON.parse(fs.readFileSync(STALE_EMAIL_FILE, "utf-8"))));
+  } catch {
+    return new Map();
+  }
+}
+
+function saveEmailMissingSince(missingSince) {
+  fs.writeFileSync(STALE_EMAIL_FILE, JSON.stringify(Object.fromEntries(missingSince)), { mode: 0o600 });
+}
 
 function emailFileGone(filePath) {
   try {
@@ -379,12 +396,20 @@ function lanceStringLiteral(value) {
 
 async function reconcileStaleEmailRows(indexedPaths) {
   const letTimersRun = createEventLoopYielder();
-  let staleCount = 0;
+  const missing = new Set();
   for (const p of indexedPaths) {
     await letTimersRun();
-    if (emailFileGone(p)) staleCount++;
+    if (emailFileGone(p)) missing.add(p);
   }
-  if (staleCount === 0 || !tables.emails) return null;
+  const emailMissingSince = loadEmailMissingSince();
+  const cameBack = [...emailMissingSince.keys()].filter(p => !missing.has(p));
+  for (const p of cameBack) emailMissingSince.delete(p);
+  if (cameBack.length > 0) saveEmailMissingSince(emailMissingSince);
+  if (missing.size === 0 || !tables.emails) return null;
+
+  const now = Date.now();
+  const allStillWaiting = [...missing].every(p => emailMissingSince.has(p) && now - emailMissingSince.get(p) < STALE_EMAIL_REMOVAL_WAIT_MS);
+  if (allStillWaiting && now - lastStaleEmailCheck < STALE_EMAIL_RECHECK_MS) return null;
 
   let allFiles;
   try {
@@ -395,18 +420,21 @@ async function reconcileStaleEmailRows(indexedPaths) {
     return null;
   }
   if (allFiles.length === 0) {
-    console.error(`Stale email check skipped: ${staleCount} indexed paths are missing but the Mail scan found no .emlx files`);
+    console.error(`Stale email check skipped: ${missing.size} indexed paths are missing but the Mail scan found no .emlx files`);
     return null;
   }
 
-  console.error(`\n=== STALE EMAIL ROWS: ${staleCount} indexed paths no longer exist ===`);
+  lastStaleEmailCheck = now;
+  console.error(`\n=== STALE EMAIL ROWS: ${missing.size} indexed paths no longer exist ===`);
   const started = Date.now();
 
   const idRows = await tables.emails.query().select(["filePath", "messageId"]).toArray();
   const stale = [];
+  const idsStillOnDisk = new Set();
   for (const row of idRows) {
     await letTimersRun();
     if (emailFileGone(row.filePath)) stale.push(row);
+    else if (row.messageId) idsStillOnDisk.add(row.messageId);
   }
   const wantedIds = new Set(stale.map(r => r.messageId).filter(Boolean));
 
@@ -424,15 +452,24 @@ async function reconcileStaleEmailRows(indexedPaths) {
 
   const repath = new Map();
   const drop = [];
+  let waiting = 0;
   for (const row of stale) {
     const target = row.messageId ? liveById.get(row.messageId) : undefined;
     if (target) {
       repath.set(row.filePath, target);
       liveById.delete(row.messageId);
-    } else {
+      idsStillOnDisk.add(row.messageId);
+      continue;
+    }
+    const missingSince = emailMissingSince.get(row.filePath) ?? now;
+    emailMissingSince.set(row.filePath, missingSince);
+    if (idsStillOnDisk.has(row.messageId) || now - missingSince >= STALE_EMAIL_REMOVAL_WAIT_MS) {
       drop.push(row.filePath);
+    } else {
+      waiting++;
     }
   }
+  saveEmailMissingSince(emailMissingSince);
 
   const inList = (paths) => `\`filePath\` IN (${paths.map(lanceStringLiteral).join(", ")})`;
   let repathed = 0;
@@ -469,7 +506,8 @@ async function reconcileStaleEmailRows(indexedPaths) {
 
   indexedIdCache.invalidate("emails");
   duplicateEmailPaths.clear();
-  console.error(`Stale email rows: re-pathed ${repathed}, removed ${removed} (${Date.now() - started}ms)`);
+  const waitingNote = waiting > 0 ? `, kept ${waiting} until missing for ${STALE_EMAIL_REMOVAL_WAIT_MS / 3600000}h` : "";
+  console.error(`Stale email rows: re-pathed ${repathed}, removed ${removed}${waitingNote} (${Date.now() - started}ms)`);
   return { repathed, removed, allFiles };
 }
 
@@ -829,9 +867,23 @@ function resetLanceConnection() {
   duplicateEmailPaths.clear();
 }
 
+function markEmailFullScanPending() {
+  saveIndexMeta({ ...loadIndexMeta(), emailFullScanPending: true });
+}
+
+function recordEmailPass(startedAt, { filesMovedDuringPass = false } = {}) {
+  const { emailFullScanPending, ...meta } = loadIndexMeta();
+  saveIndexMeta({
+    ...meta,
+    lastEmailIndexTime: startedAt,
+    ...(filesMovedDuringPass ? { emailFullScanPending: true } : {})
+  });
+}
+
 export async function clearEmailsTable() {
   await initDB();
   if (tables.emails) {
+    markEmailFullScanPending();
     await db.dropTable("emails");
     tables.emails = null;
     indexedIdCache.invalidate("emails");
@@ -992,7 +1044,7 @@ async function getCachedIdSetsWithRetry(tableName, fields, maxRetries = 3) {
 }
 
 
-export async function indexEmails(progressCallback = null, forceFullScan = false) {
+export async function indexEmails(progressCallback = null, forceFullScan = false, betweenBatches = null) {
   await initDB();
 
   const meta = loadIndexMeta();
@@ -1007,6 +1059,9 @@ export async function indexEmails(progressCallback = null, forceFullScan = false
     lastEmailIndexTime = null;
     console.error("\n=== EMAIL INDEXING (FULL SCAN) ===");
     console.error("Force full scan requested - finding all emails");
+  } else if (meta.emailFullScanPending) {
+    lastEmailIndexTime = null;
+    console.error("\n=== EMAIL INDEXING (RESUMING AN UNFINISHED FULL SCAN) ===");
   } else if (meta.lastEmailIndexTime) {
     lastEmailIndexTime = meta.lastEmailIndexTime - ONE_DAY_MS;
     console.error(`\n=== EMAIL INDEXING (INCREMENTAL) ===`);
@@ -1017,6 +1072,7 @@ export async function indexEmails(progressCallback = null, forceFullScan = false
   }
 
   const indexStartTime = Date.now();
+  if (lastEmailIndexTime === null) markEmailFullScanPending();
 
   const startTime = Date.now();
   console.error(`Calling findNewEmlxFiles with timestamp: ${lastEmailIndexTime ? new Date(lastEmailIndexTime).toISOString() : 'null (full scan)'}`);
@@ -1039,7 +1095,10 @@ export async function indexEmails(progressCallback = null, forceFullScan = false
     console.error(`Stale email check failed; continuing with the normal pass: ${e.message}`);
   }
   if (staleResult) {
-    if (!DAYS_BACK) newFiles = staleResult.allFiles;
+    if (!DAYS_BACK) {
+      newFiles = staleResult.allFiles;
+      markEmailFullScanPending();
+    }
     emailIdSets = await getCachedIdSetsWithRetry("emails", EMAIL_ID_FIELDS);
   }
   const staleCounts = staleResult
@@ -1067,16 +1126,18 @@ export async function indexEmails(progressCallback = null, forceFullScan = false
   toIndex.sort((a, b) => getMailboxPriority(a) - getMailboxPriority(b));
 
   if (toIndex.length === 0) {
-    saveIndexMeta({ ...meta, lastEmailIndexTime: indexStartTime });
+    recordEmailPass(indexStartTime);
     return { indexed: indexedPaths.size, added: 0, ...staleCounts };
   }
 
   let processed = 0;
   let indexedCount = 0;
+  let vanishedCount = 0;
   let skippedCount = { parseNull: 0, shortSearchText: 0, duplicateMessageId: 0, alreadyIndexed: 0 };
 
   const totalBatches = Math.ceil(toIndex.length / BATCH_SIZE);
   const startProcessTime = Date.now();
+  let lastOtherSourcesRefresh = startProcessTime;
   console.error(`\nProcessing ${toIndex.length} emails in ${totalBatches} batches (batch size: ${BATCH_SIZE})...`);
 
   for (let i = 0; i < toIndex.length; i += BATCH_SIZE) {
@@ -1090,6 +1151,7 @@ export async function indexEmails(progressCallback = null, forceFullScan = false
       const parsed = parseEmlx(filePath);
       if (!parsed) {
         skippedCount.parseNull++;
+        if (emailFileGone(filePath)) vanishedCount++;
         const fileName = filePath.split("/").pop();
         console.error(`[SKIPPED] Parse failed: ${fileName}`);
         continue;
@@ -1213,12 +1275,17 @@ export async function indexEmails(progressCallback = null, forceFullScan = false
       progressCallback(`emails-batch-${processed}/${toIndex.length}`);
     }
 
+    if (betweenBatches && Date.now() - lastOtherSourcesRefresh >= OTHER_SOURCES_REFRESH_MS) {
+      lastOtherSourcesRefresh = Date.now();
+      await betweenBatches().catch(e => console.error(`Refresh during the email pass failed: ${e.message}`));
+    }
+
     if (i + BATCH_SIZE < toIndex.length) {
       await new Promise(r => setTimeout(r, BATCH_DELAY_MS));
     }
   }
 
-  saveIndexMeta({ ...meta, lastEmailIndexTime: indexStartTime });
+  recordEmailPass(indexStartTime, { filesMovedDuringPass: vanishedCount > 0 });
 
   const totalProcessingTime = Date.now() - startProcessTime;
   const totalSkipped = skippedCount.parseNull + skippedCount.shortSearchText +
@@ -1508,7 +1575,10 @@ export async function indexAll(progressCallback = null) {
   console.error("Starting full index...");
 
   if (progressCallback) progressCallback('emails-start');
-  const emailResult = await indexEmails(progressCallback);
+  const emailResult = await indexEmails(progressCallback, false, async () => {
+    await indexMessages();
+    await indexCalendar();
+  });
   if (progressCallback) progressCallback('emails-complete');
 
   if (progressCallback) progressCallback('messages-start');
