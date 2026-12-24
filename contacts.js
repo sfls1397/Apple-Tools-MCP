@@ -360,7 +360,7 @@ export function lookupContact(identifier) {
   contact = resolvePhone(identifier);
   if (contact) return contact;
 
-  const nameMatches = resolveByName(identifier);
+  const nameMatches = identifier.includes("@") ? resolveByExactName(identifier) : resolveByName(identifier);
   if (nameMatches.length > 0) {
     return nameMatches[0];
   }

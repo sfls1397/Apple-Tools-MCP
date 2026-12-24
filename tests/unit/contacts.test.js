@@ -45,7 +45,7 @@ describe('contacts read from AddressBook', () => {
     expect(lookupContact('bob.example@example.com').id).toBe(1)
     expect(lookupContact('(202) 555-0123').id).toBe(1)
     expect(lookupContact('Robi').id).toBe(2)
-    expect(lookupContact('zed@nowhere.invalid')).toBeNull()
+    expect(lookupContact('robin.sample@nowhere.invalid')).toBeNull()
     expect(lookupContact('')).toBeNull()
 
     expect(ids(searchContacts('acme'))).toEqual([1])

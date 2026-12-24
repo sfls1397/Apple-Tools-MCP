@@ -95,14 +95,7 @@ One job per part, in this order, on a mid tier model (Peter: it does not need a 
 | 7 | `lib/lancedbTables.js` to `lib/mailWrite.js` | 435 |
 | 8 | `lib/messageContact.js` to `lib/urlQuery.js` | 390 |
 | 9 | `lib/validators.js` to `lib/writeTools.js` | 415 |
-| 10 | `tests/chaos/fault-injection.test.js` to `tests/indexing/contacts/contact-resolution.test.js` | 448 |
-| 11 | `tests/indexing/contacts/real-contacts.test.js` to `tests/indexing/integration/incremental-indexing.test.js` | 442 |
-| 12 | `tests/indexing/integration/initial-indexing.test.js` to `tests/indexing/performance/throughput.test.js` | 418 |
-| 13 | `tests/indexing/resource/concurrent-access.test.js` to `tests/indexing/unit/metadata-handling.test.js` | 438 |
-| 14 | `tests/indexing/unit/orchestration.test.js` to `tests/perf/helpers/benchmark.js` | 429 |
-| 15 | `tests/perf/helpers/data-generators.js` to `tests/recovery/resilience.test.js` | 448 |
-| 16 | `tests/snapshots/results.test.js` to `tests/unit/url-query.test.js` | 430 |
-| 17 | `tests/unit/validators.test.js` to `tests/unit/write-tools.test.js` | 103 |
+| 10 to 17 | `tests/` | 3,156 |
 
 Where each kind's "why" goes: a Peter citation goes to the rule or doc that owns the behavior, or in the name of the test that guards it; a history comment (a PR, a date, an incident) is already in Git, and a guard it explains gets a test named for the failure it prevents; narration goes nowhere, and unclear code gets a better name; a docstring is treated as narration, unless the program reads it; a divider goes nowhere.
 

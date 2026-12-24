@@ -1352,8 +1352,8 @@ export async function calculateFreeTime(dateStr, options = {}) {
 function formatMinutes(minutes) {
   const h = Math.floor(minutes / 60);
   const m = minutes % 60;
-  const period = h >= 12 ? "PM" : "AM";
-  const hour = h > 12 ? h - 12 : (h === 0 ? 12 : h);
+  const period = h >= 12 && h < 24 ? "PM" : "AM";
+  const hour = h % 12 || 12;
   return `${hour}:${m.toString().padStart(2, "0")} ${period}`;
 }
 
@@ -1443,12 +1443,12 @@ export function formatMessageContactsResults(contacts) {
   return output;
 }
 
-export function requireCalendarRead(result) {
+export function requireCalendarRead(result, events = "upcoming") {
   if (result?.success === false) {
     throw new Error(result.error || "The calendar could not be read");
   }
   if (result?.error) {
-    throw new Error(`Error getting upcoming events: ${result.error}`);
+    throw new Error(`Error getting ${events} events: ${result.error}`);
   }
   return result;
 }
