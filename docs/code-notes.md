@@ -371,6 +371,7 @@ Why the tests are the way they are, kept here because the test files carry no co
 
 ### Fixtures and setup
 
+- `vitest.config.js` runs one test file at a time (`maxWorkers: 1`, each file in a fresh forked process) because tests share sockets, lock files and the embedding model. The runner stays on Vitest 4: Vitest 5 needs Node 22.12 or newer, and the GitHub test job runs Node 20.
 - `tests/helpers/setup.js` is the Vitest global setup and uses real data sources, no mocking. It sets `APPLE_TOOLS_INDEX_DAYS_BACK` to 30 unless the environment already sets it. It has to run during `setupFiles`, before any test file imports `indexer.js`, because `DAYS_BACK` is a module level constant there; production's default is unlimited and tests keep a 30 day cap so they stay fast. `HOME` must be set for the real data tests.
 - `tests/fixtures/stdio-drain-server.js` is a minimal MCP stdio server wired like `index.js` (`bindStdinCloseExit` plus drain on close) with one slow tool, so the drain test needs no Mail access. `DRAIN=0` reproduces the old synchronous exit (guard: `tests/unit/stdio-drain-on-close.test.js`).
 
