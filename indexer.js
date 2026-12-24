@@ -70,7 +70,7 @@ function saveIndexMeta(meta) {
   fs.writeFileSync(META_FILE, JSON.stringify(meta, null, 2));
 }
 const MESSAGES_DB = path.join(process.env.HOME, "Library", "Messages", "chat.db");
-const MAX_MESSAGE_IDS_IN_QUERY = 5000;
+const MESSAGE_IDS_PER_QUERY = 1000;
 const CALENDAR_DB = path.join(process.env.HOME, "Library", "Group Containers", "group.com.apple.calendar", "Calendar.sqlitedb");
 const BATCH_SIZE = 64;
 const BATCH_DELAY_MS = 0;
@@ -679,45 +679,46 @@ function extractTextFromAttributedBody(buffer) {
   }
 }
 
+async function getMessageRows(ids) {
+  const query = `
+    SELECT
+      m.ROWID as id,
+      datetime(m.date/1000000000 + 978307200, 'unixepoch', 'localtime') as date,
+      m.date/1000000000 + 978307200 as dateTimestamp,
+      CASE WHEN m.is_from_me = 1 THEN 'Me' ELSE coalesce(h.id, 'Unknown') END as sender,
+      m.text,
+      CASE WHEN m.text IS NULL OR m.text = '' THEN hex(m.attributedBody) ELSE NULL END as attributedBodyHex,
+      c.ROWID as chatId,
+      c.chat_identifier as chatIdentifier,
+      c.display_name as chatName,
+      (SELECT COUNT(*) FROM chat_handle_join WHERE chat_id = c.ROWID) as participantCount,
+      (SELECT COUNT(*) FROM message_attachment_join WHERE message_id = m.ROWID) as attachmentCount
+    FROM message m
+    LEFT JOIN handle h ON m.handle_id = h.ROWID
+    LEFT JOIN chat_message_join cmj ON m.ROWID = cmj.message_id
+    LEFT JOIN chat c ON cmj.chat_id = c.ROWID
+    WHERE m.ROWID IN (${ids.join(",")})
+    ORDER BY m.date DESC
+  `;
+  const rows = await safeSqlite3JsonAsync(MESSAGES_DB, query, { timeout: 60000 });
+  if (!Array.isArray(rows)) {
+    throw new Error("Unexpected sqlite3 result for messages");
+  }
+  return rows;
+}
+
 async function getMessages(indexedIds) {
   try {
     const hasBody = `((m.text IS NOT NULL AND m.text <> '') OR m.attributedBody IS NOT NULL)`;
-    let idFilter = '';
-
-    if (indexedIds.size > 0) {
-      const rows = await safeSqlite3JsonAsync(MESSAGES_DB, `SELECT m.ROWID as id FROM message m WHERE ${hasBody}`, { timeout: 60000 });
-      if (!Array.isArray(rows)) {
-        throw new Error("Unexpected sqlite3 result for message ids");
-      }
-      const missing = rows.map(row => Number(row.id)).filter(id => !indexedIds.has(String(id)));
-      if (missing.length === 0) return [];
-      if (missing.length <= MAX_MESSAGE_IDS_IN_QUERY) idFilter = `AND m.ROWID IN (${missing.join(",")})`;
+    const rows = await safeSqlite3JsonAsync(MESSAGES_DB, `SELECT m.ROWID as id FROM message m WHERE ${hasBody}`, { timeout: 60000 });
+    if (!Array.isArray(rows)) {
+      throw new Error("Unexpected sqlite3 result for message ids");
     }
+    const missing = rows.map(row => Number(row.id)).filter(id => !indexedIds.has(String(id))).sort((a, b) => b - a);
 
-    const query = `
-      SELECT
-        m.ROWID as id,
-        datetime(m.date/1000000000 + 978307200, 'unixepoch', 'localtime') as date,
-        m.date/1000000000 + 978307200 as dateTimestamp,
-        CASE WHEN m.is_from_me = 1 THEN 'Me' ELSE coalesce(h.id, 'Unknown') END as sender,
-        m.text,
-        CASE WHEN m.text IS NULL OR m.text = '' THEN hex(m.attributedBody) ELSE NULL END as attributedBodyHex,
-        c.ROWID as chatId,
-        c.chat_identifier as chatIdentifier,
-        c.display_name as chatName,
-        (SELECT COUNT(*) FROM chat_handle_join WHERE chat_id = c.ROWID) as participantCount,
-        (SELECT COUNT(*) FROM message_attachment_join WHERE message_id = m.ROWID) as attachmentCount
-      FROM message m
-      LEFT JOIN handle h ON m.handle_id = h.ROWID
-      LEFT JOIN chat_message_join cmj ON m.ROWID = cmj.message_id
-      LEFT JOIN chat c ON cmj.chat_id = c.ROWID
-      WHERE ${hasBody}
-        ${idFilter}
-      ORDER BY m.date DESC
-    `;
-    const results = await safeSqlite3JsonAsync(MESSAGES_DB, query, { timeout: 60000 });
-    if (!Array.isArray(results)) {
-      throw new Error("Unexpected sqlite3 result for messages");
+    const results = [];
+    for (let i = 0; i < missing.length; i += MESSAGE_IDS_PER_QUERY) {
+      results.push(...await getMessageRows(missing.slice(i, i + MESSAGE_IDS_PER_QUERY)));
     }
 
     let extractedCount = 0;
