@@ -230,7 +230,13 @@ APPLE_TOOLS_INDEX_DAYS_BACK=30 npm run build-index
 
 Your client can also call `rebuild_index`.
 
-Force a clean rebuild when the index is corrupt or out of date:
+A rebuild drops the existing rows first, and a large mailbox takes several hours to come back. For emails missing from search, ask for a full scan instead; it skips what is already indexed, and the running indexer starts it on its next pass:
+
+```bash
+touch ~/.apple-tools-mcp/full-email-scan
+```
+
+Force a clean rebuild when the index is corrupt:
 
 ```bash
 launchctl unload ~/Library/LaunchAgents/com.apple-tools-mcp.indexer.plist
@@ -473,6 +479,8 @@ Embeddings are computed locally. Nothing is uploaded. The write bridge is a sock
 **The server does not show up in the client.** Confirm the config is valid JSON, then quit the client completely and reopen it.
 
 ## Development
+
+Running the tests needs Node 20.19 or newer (22.12 or newer on the 22 line), because of Vitest 4. The package itself still runs on the Node version in the requirements above.
 
 ```bash
 git clone https://github.com/sfls1397/Apple-Tools-MCP.git

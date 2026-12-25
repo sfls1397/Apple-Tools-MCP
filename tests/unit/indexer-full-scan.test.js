@@ -1,0 +1,125 @@
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
+import { execFileSync } from 'child_process'
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
+
+const embedder = { failCalls: 0 }
+vi.mock('@huggingface/transformers', () => ({
+  pipeline: async () => async (texts) => {
+    const list = Array.isArray(texts) ? texts : [texts]
+    if (embedder.failCalls > 0) {
+      embedder.failCalls--
+      throw new Error('fixture embedding failure')
+    }
+    const data = new Float32Array(list.length * 384)
+    list.forEach((t, i) => {
+      data[i * 384] = Number((t.match(/number-(\d+)/) || [0, 0])[1])
+      data[i * 384 + 1] = 1
+    })
+    return { data }
+  }
+}))
+
+const DAY_MS = 24 * 60 * 60 * 1000
+const saved = {}
+let tmp
+let box
+let indexer
+let origError
+
+function writeEmlx (number, ageDays) {
+  const body = [
+    'From: Sender Example <sender@example.com>',
+    'To: Me Example <me@example.com>',
+    `Subject: number-${number}`,
+    'Date: Sat, 31 Oct 2026 20:00:00 -0500',
+    `Message-ID: <${number}@example.com>`,
+    '',
+    `Fixture body number-${number} long enough to be indexed by the email indexer.`
+  ].join('\n')
+  const file = path.join(box, `${number}.emlx`)
+  fs.mkdirSync(box, { recursive: true })
+  fs.writeFileSync(file, `${Buffer.byteLength(body)}\n${body}`)
+  const then = new Date(Date.now() - ageDays * DAY_MS)
+  fs.utimesSync(file, then, then)
+}
+
+function writeCalendar (count) {
+  const dir = path.join(tmp, 'Library', 'Group Containers', 'group.com.apple.calendar')
+  fs.mkdirSync(dir, { recursive: true })
+  const now = Math.floor(Date.now() / 1000) - 978307200
+  let sql = 'CREATE TABLE CalendarItem(summary TEXT,start_date REAL,end_date REAL,all_day INT,description TEXT,calendar_id INT,location_id INT);' +
+    'CREATE TABLE OccurrenceCache(event_id INT,day REAL,occurrence_end_date REAL);' +
+    'CREATE TABLE Calendar(title TEXT);CREATE TABLE Location(title TEXT);' +
+    'CREATE TABLE Participant(owner_id INT,status INT,email TEXT,identity_id INT,entity_type INT);CREATE TABLE Identity(display_name TEXT);'
+  for (let n = 1; n <= count; n++) {
+    sql += `INSERT INTO CalendarItem(rowid,summary,start_date,end_date,all_day,description) VALUES(${n},'number-${n}',${now + n},${now + n + 60},0,'');` +
+      `INSERT INTO OccurrenceCache VALUES(${n},${now + n},${now + n + 60});`
+  }
+  execFileSync('sqlite3', [path.join(dir, 'Calendar.sqlitedb'), sql])
+}
+
+async function rows (name) {
+  const table = await indexer.getOpenTable(name)
+  return table ? table.query().toArray() : []
+}
+
+describe('email scans and batches that did not finish', () => {
+  beforeAll(async () => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'atm-full-scan-'))
+    for (const k of ['HOME', 'APPLE_TOOLS_INDEX_DIR', 'APPLE_TOOLS_META_FILE', 'APPLE_TOOLS_INDEX_DAYS_BACK']) saved[k] = process.env[k]
+    process.env.HOME = tmp
+    process.env.APPLE_TOOLS_INDEX_DAYS_BACK = '0'
+    process.env.APPLE_TOOLS_INDEX_DIR = path.join(tmp, 'index')
+    process.env.APPLE_TOOLS_META_FILE = path.join(tmp, 'index-meta.json')
+    box = path.join(tmp, 'Library', 'Mail', 'V10', 'ACCT', 'INBOX.mbox', 'UUID', 'Data', 'Messages')
+
+    origError = console.error
+    console.error = () => {}
+    vi.resetModules()
+    indexer = await import('../../indexer.js')
+  })
+
+  afterAll(() => {
+    console.error = origError
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k]
+      else process.env[k] = v
+    }
+    fs.rmSync(tmp, { recursive: true, force: true })
+  })
+
+  it('retries old mail on the next pass after its batch failed to embed', async () => {
+    writeEmlx(1, 30)
+    embedder.failCalls = 1
+    await indexer.indexEmails()
+    expect(await rows('emails')).toHaveLength(0)
+
+    await indexer.indexEmails()
+    expect(await rows('emails')).toHaveLength(1)
+  })
+
+  it('scans all mail once when asked, and only then finds old mail', async () => {
+    const request = path.join(tmp, 'full-email-scan')
+    writeEmlx(2, 30)
+    await indexer.indexEmails()
+    expect(await rows('emails')).toHaveLength(1)
+
+    fs.writeFileSync(request, '')
+    await indexer.indexEmails()
+    expect(await rows('emails')).toHaveLength(2)
+    expect(fs.existsSync(request)).toBe(false)
+  })
+
+  it('gives every calendar event its own vector when an earlier batch failed', async () => {
+    writeCalendar(100)
+    embedder.failCalls = 1
+    await indexer.indexCalendar()
+    await indexer.indexCalendar()
+
+    const events = await rows('calendar')
+    expect(events).toHaveLength(100)
+    expect(events.filter(e => Array.from(e.vector)[0] !== Number(e.id))).toHaveLength(0)
+  })
+})
