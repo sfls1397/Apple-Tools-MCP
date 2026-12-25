@@ -4,12 +4,11 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 
-const embedder = { failCalls: 0 }
+const embedder = { poison: null }
 vi.mock('@huggingface/transformers', () => ({
   pipeline: async () => async (texts) => {
     const list = Array.isArray(texts) ? texts : [texts]
-    if (embedder.failCalls > 0) {
-      embedder.failCalls--
+    if (embedder.poison && list.some(t => embedder.poison.test(t))) {
       throw new Error('fixture embedding failure')
     }
     const data = new Float32Array(list.length * 384)
@@ -90,36 +89,43 @@ describe('email scans and batches that did not finish', () => {
     fs.rmSync(tmp, { recursive: true, force: true })
   })
 
-  it('retries old mail on the next pass after its batch failed to embed', async () => {
+  it('leaves out only the email that cannot be embedded, and retries it however old it is', async () => {
     writeEmlx(1, 30)
-    embedder.failCalls = 1
-    await indexer.indexEmails()
-    expect(await rows('emails')).toHaveLength(0)
-
+    writeEmlx(3, 30)
+    embedder.poison = /number-1\b/
     await indexer.indexEmails()
     expect(await rows('emails')).toHaveLength(1)
+
+    embedder.poison = null
+    await indexer.indexEmails()
+    expect(await rows('emails')).toHaveLength(2)
   })
 
   it('scans all mail once when asked, and only then finds old mail', async () => {
     const request = path.join(tmp, 'full-email-scan')
     writeEmlx(2, 30)
     await indexer.indexEmails()
-    expect(await rows('emails')).toHaveLength(1)
+    expect(await rows('emails')).toHaveLength(2)
 
     fs.writeFileSync(request, '')
     await indexer.indexEmails()
-    expect(await rows('emails')).toHaveLength(2)
+    expect(await rows('emails')).toHaveLength(3)
     expect(fs.existsSync(request)).toBe(false)
   })
 
-  it('gives every calendar event its own vector when an earlier batch failed', async () => {
+  it('gives every calendar event its own vector when one event cannot be embedded', async () => {
+    const wrongVectors = (events) => events.filter(e => Array.from(e.vector)[0] !== Number(e.id))
     writeCalendar(100)
-    embedder.failCalls = 1
+    embedder.poison = /number-5\b/
     await indexer.indexCalendar()
-    await indexer.indexCalendar()
+    const first = await rows('calendar')
+    expect(first).toHaveLength(99)
+    expect(wrongVectors(first)).toHaveLength(0)
 
+    embedder.poison = null
+    await indexer.indexCalendar()
     const events = await rows('calendar')
     expect(events).toHaveLength(100)
-    expect(events.filter(e => Array.from(e.vector)[0] !== Number(e.id))).toHaveLength(0)
+    expect(wrongVectors(events)).toHaveLength(0)
   })
 })

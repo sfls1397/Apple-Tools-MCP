@@ -230,7 +230,7 @@ APPLE_TOOLS_INDEX_DAYS_BACK=30 npm run build-index
 
 Your client can also call `rebuild_index`.
 
-A rebuild drops the existing rows first, and a large mailbox takes several hours to come back. For emails missing from search, ask for a full scan instead; it skips what is already indexed, and the running indexer starts it on its next pass:
+A rebuild drops the existing rows first, and a large mailbox takes several hours to come back. For emails missing from search, ask for a full scan instead; it skips what is already indexed, and the running indexer starts it on its next pass (only the `APPLE_TOOLS_INDEX_DAYS_BACK` window when that is set):
 
 ```bash
 touch ~/.apple-tools-mcp/full-email-scan

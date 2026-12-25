@@ -176,6 +176,20 @@ export async function embedBatch(texts) {
 }
 
 
+async function embedOneByOne(texts) {
+  const vectors = [];
+  for (const text of texts) {
+    const nothingEmbeds = vectors.length >= 3 && vectors.every(vector => !vector);
+    try {
+      vectors.push(nothingEmbeds ? null : await withTimeout(embed(text), 10000, "Single embedding"));
+    } catch (e) {
+      console.error(`Failed to embed text: ${e.message}`);
+      vectors.push(null);
+    }
+  }
+  return vectors;
+}
+
 function extractEmail(str) {
   if (!str) return "";
   const match = str.match(/<([^>]+)>/);
@@ -1158,7 +1172,7 @@ export async function indexEmails(progressCallback = null, forceFullScan = false
   let processed = 0;
   let indexedCount = 0;
   let vanishedCount = 0;
-  let failedBatches = 0;
+  let failedEmbeddings = 0;
   let skippedCount = { parseNull: 0, shortSearchText: 0, duplicateMessageId: 0, alreadyIndexed: 0 };
 
   const totalBatches = Math.ceil(toIndex.length / BATCH_SIZE);
@@ -1206,8 +1220,8 @@ export async function indexEmails(progressCallback = null, forceFullScan = false
         vectors = await embedBatch(searchTexts);
       } catch (e) {
         console.error("Batch embedding error:", e.message);
-        failedBatches++;
-        continue;
+        vectors = await embedOneByOne(searchTexts);
+        failedEmbeddings += vectors.filter(vector => !vector).length;
       }
     }
 
@@ -1312,10 +1326,10 @@ export async function indexEmails(progressCallback = null, forceFullScan = false
     }
   }
 
-  if (failedBatches > 0) {
-    console.error(`${failedBatches} email batch(es) failed to embed; the next pass scans all mail again and retries them.`);
+  if (failedEmbeddings > 0) {
+    console.error(`${failedEmbeddings} email(s) failed to embed; the next pass scans all mail again and retries them.`);
   }
-  recordEmailPass(indexStartTime, { needsFullScan: vanishedCount > 0 || failedBatches > 0 });
+  recordEmailPass(indexStartTime, { needsFullScan: vanishedCount > 0 || failedEmbeddings > 0 });
 
   const totalProcessingTime = Date.now() - startProcessTime;
   const totalSkipped = skippedCount.parseNull + skippedCount.shortSearchText +
@@ -1545,7 +1559,7 @@ export async function indexCalendar() {
       allVectors.push(...batchVectors);
     } catch (e) {
       console.error("Batch embedding error:", e.message);
-      allVectors.push(...batchTexts.map(() => null));
+      allVectors.push(...await embedOneByOne(batchTexts));
     }
     console.error(`Embedded ${Math.min(i + BATCH_SIZE, searchTexts.length)}/${validEvents.length} new calendar events...`);
   }
