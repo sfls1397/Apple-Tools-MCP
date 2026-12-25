@@ -15,6 +15,7 @@ import {
 } from "./lib/validators.js";
 import { safeSqlite3Json, safeSqlite3JsonAsync, safeOsascript, safeFindAsync } from "./lib/shell.js";
 import { indexUnavailableMessage } from "./lib/indexGate.js";
+import { fullEmailScanRequestPath } from "./lib/config.js";
 import {
   createLanceTableCache,
   createLanceSession,
@@ -174,6 +175,22 @@ export async function embedBatch(texts) {
   }
 }
 
+
+async function embedOrNull(text) {
+  try {
+    return await withTimeout(embed(text), 10000, "Single embedding");
+  } catch (e) {
+    console.error(`Failed to embed text: ${e.message}`);
+    return null;
+  }
+}
+
+async function embedOneByOne(texts) {
+  if (!await embedOrNull("embedder check")) return texts.map(() => null);
+  const vectors = [];
+  for (const text of texts) vectors.push(await embedOrNull(text));
+  return vectors;
+}
 
 function extractEmail(str) {
   if (!str) return "";
@@ -887,12 +904,19 @@ function markEmailFullScanPending() {
   saveIndexMeta({ ...loadIndexMeta(), emailFullScanPending: true });
 }
 
-function recordEmailPass(startedAt, { filesMovedDuringPass = false } = {}) {
+function takeFullEmailScanRequest() {
+  const request = fullEmailScanRequestPath();
+  if (!fs.statSync(request, { throwIfNoEntry: false })?.isFile()) return;
+  markEmailFullScanPending();
+  fs.rmSync(request, { force: true });
+}
+
+function recordEmailPass(startedAt, { needsFullScan = false } = {}) {
   const { emailFullScanPending, ...meta } = loadIndexMeta();
   saveIndexMeta({
     ...meta,
     lastEmailIndexTime: startedAt,
-    ...(filesMovedDuringPass ? { emailFullScanPending: true } : {})
+    ...(needsFullScan ? { emailFullScanPending: true } : {})
   });
 }
 
@@ -1063,6 +1087,7 @@ async function getCachedIdSetsWithRetry(tableName, fields, maxRetries = 3) {
 export async function indexEmails(progressCallback = null, forceFullScan = false, betweenBatches = null) {
   await initDB();
 
+  takeFullEmailScanRequest();
   const meta = loadIndexMeta();
   const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -1149,6 +1174,7 @@ export async function indexEmails(progressCallback = null, forceFullScan = false
   let processed = 0;
   let indexedCount = 0;
   let vanishedCount = 0;
+  let failedEmbeddings = 0;
   let skippedCount = { parseNull: 0, shortSearchText: 0, duplicateMessageId: 0, alreadyIndexed: 0 };
 
   const totalBatches = Math.ceil(toIndex.length / BATCH_SIZE);
@@ -1196,7 +1222,8 @@ export async function indexEmails(progressCallback = null, forceFullScan = false
         vectors = await embedBatch(searchTexts);
       } catch (e) {
         console.error("Batch embedding error:", e.message);
-        continue;
+        vectors = await embedOneByOne(searchTexts);
+        failedEmbeddings += vectors.filter(vector => !vector).length;
       }
     }
 
@@ -1301,7 +1328,10 @@ export async function indexEmails(progressCallback = null, forceFullScan = false
     }
   }
 
-  recordEmailPass(indexStartTime, { filesMovedDuringPass: vanishedCount > 0 });
+  if (failedEmbeddings > 0) {
+    console.error(`${failedEmbeddings} email(s) failed to embed; the next pass scans all mail again and retries them.`);
+  }
+  recordEmailPass(indexStartTime, { needsFullScan: vanishedCount > 0 || failedEmbeddings > 0 });
 
   const totalProcessingTime = Date.now() - startProcessTime;
   const totalSkipped = skippedCount.parseNull + skippedCount.shortSearchText +
@@ -1531,6 +1561,7 @@ export async function indexCalendar() {
       allVectors.push(...batchVectors);
     } catch (e) {
       console.error("Batch embedding error:", e.message);
+      allVectors.push(...await embedOneByOne(batchTexts));
     }
     console.error(`Embedded ${Math.min(i + BATCH_SIZE, searchTexts.length)}/${validEvents.length} new calendar events...`);
   }

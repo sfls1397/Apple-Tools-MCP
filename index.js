@@ -583,7 +583,8 @@ function readFullEmail(filePath, { offset, maxChars } = {}) {
 
     if (!fs.existsSync(validatedPath)) {
       return "Email file not found. Mail moved or deleted it since it was indexed; " +
-        "the indexer re-paths moved mail within minutes and drops deleted mail after 6 hours. " +
+        "the indexer re-paths moved mail on its next pass (minutes, or longer while a long email pass runs) " +
+        "and drops deleted mail after 6 hours. " +
         "Run mail_search again, or find the message with mail_find by subject or sender.";
     }
 
@@ -1209,7 +1210,7 @@ function createServer() {
       },
       {
         name: "rebuild_index",
-        description: "Rebuild the search index for one or more data sources. This clears the existing index and re-indexes all content from scratch. Use this if search results are stale, missing, or if the index is corrupted. Can rebuild emails, messages, calendar, or all sources at once.",
+        description: "Rebuild the search index for one or more data sources. This clears the existing index and re-indexes all content from scratch. Use it only for a corrupted index: it drops the existing rows first, and a large mailbox takes several hours to come back. Stale or missing items do not need it, because the indexer fills those in. Can rebuild emails, messages, calendar, or all sources at once.",
         inputSchema: {
           type: "object",
           properties: {
@@ -1497,7 +1498,7 @@ function createServer() {
             applyCycleEnd(false);
           });
 
-          result = `🔄 Index rebuild started for: ${rebuildSources.join(", ")}.\n\nThis runs in the background and may take several minutes for large mailboxes. You can continue using other tools - searches will use the new index once complete.`;
+          result = `🔄 Index rebuild started for: ${rebuildSources.join(", ")}.\n\nThis runs in the background and can take several hours for a large mailbox. You can continue using other tools; search results stay incomplete until it finishes.`;
           break;
 
         case "audit_index":
