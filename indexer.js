@@ -176,17 +176,19 @@ export async function embedBatch(texts) {
 }
 
 
-async function embedOneByOne(texts) {
-  const vectors = [];
-  for (const text of texts) {
-    const nothingEmbeds = vectors.length >= 3 && vectors.every(vector => !vector);
-    try {
-      vectors.push(nothingEmbeds ? null : await withTimeout(embed(text), 10000, "Single embedding"));
-    } catch (e) {
-      console.error(`Failed to embed text: ${e.message}`);
-      vectors.push(null);
-    }
+async function embedOrNull(text) {
+  try {
+    return await withTimeout(embed(text), 10000, "Single embedding");
+  } catch (e) {
+    console.error(`Failed to embed text: ${e.message}`);
+    return null;
   }
+}
+
+async function embedOneByOne(texts) {
+  if (!await embedOrNull("embedder check")) return texts.map(() => null);
+  const vectors = [];
+  for (const text of texts) vectors.push(await embedOrNull(text));
   return vectors;
 }
 
