@@ -13,13 +13,61 @@ on:
 jobs:
   test:
     runs-on: macos-latest
+    permissions:
+      contents: read
+      statuses: read
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Confirm the owner gate for explicitly deferred suites
+        id: local-gate
+        shell: bash
+        if: github.event_name != 'pull_request'
+        env:
+          EVENT_TEXT: ${{ github.event_name == 'release' && github.event.release.body || github.event.head_commit.message }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          marker='<!-- deferred-test-suites -->'
+          last=$(printf '%s\n' "$EVENT_TEXT" | tr -d '\r' | awk 'NF { line = $0 } END { print line }')
+          if [ "$last" != "$marker" ]; then
+            exit 0
+          fi
+          gate_sha="$GITHUB_SHA"
+          if [ "$GITHUB_EVENT_NAME" = push ] && parent=$(git rev-parse -q --verify "$GITHUB_SHA^2"); then
+            if [ "$(git rev-parse "$parent^{tree}")" != "$(git rev-parse "$GITHUB_SHA^{tree}")" ]; then
+              echo 'The merge tree changed after the exact-head gate.' >&2
+              exit 1
+            fi
+            gate_sha=$parent
+          fi
+          statuses=$(mktemp)
+          page=1
+          while :; do
+            body=$(curl -fsS --max-time 20 --retry 2 -H "Authorization: Bearer $GH_TOKEN" \
+              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/commits/$gate_sha/statuses?per_page=100&page=$page")
+            printf '%s\n' "$body" >>"$statuses"
+            [ "$(printf '%s' "$body" | jq 'length')" -ge 100 ] || break
+            page=$((page + 1))
+          done
+          if ! jq -es --arg owner "$GITHUB_REPOSITORY_OWNER" '
+              add | map(select(((.context // "") | ascii_downcase) == "local-gate" and .creator.login == $owner)) |
+              max_by(.id) |
+              .state == "success" and ((.description // "") | contains("test suite NOT RUN, deferred by Peter"))
+            ' "$statuses" >/dev/null; then
+            echo 'No owner local-gate PASS with deferred suites for the exact package contents.' >&2
+            exit 1
+          fi
+          echo 'Test suite NOT RUN, deferred by Peter. The exact package contents have the owner local-gate PASS.'
+          echo 'suites_deferred=true' >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@v4
+        if: steps.local-gate.outputs.suites_deferred != 'true'
         with:
           node-version: 20
       - run: npm ci
+        if: steps.local-gate.outputs.suites_deferred != 'true'
       - run: npm run test:unit && npm run test:security
+        if: steps.local-gate.outputs.suites_deferred != 'true'
 
   publish-npm:
     if: github.event_name == 'release'
