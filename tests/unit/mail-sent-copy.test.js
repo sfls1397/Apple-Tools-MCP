@@ -80,7 +80,9 @@ describe('the Sent copy of a mail that was sent', () => {
     sentCopy('Good', 'Hello there')
     sentCopy('Not downloaded', '', { file: null })
     sentCopy('Headers only', '', { file: '.partial.emlx' })
-    for (const subject of ['Good', 'Not downloaded', 'Headers only', 'No copy at all']) {
+    sentCopy('Empty file', '', { file: null })
+    fs.writeFileSync(path.join(messages, `${lastId}.emlx`), '')
+    for (const subject of ['Good', 'Not downloaded', 'Headers only', 'Empty file', 'No copy at all']) {
       expect(send('mail_send', { to, subject, body: 'Hello there' }), subject).toMatchObject({ ok: true, delivered: true })
     }
   })
