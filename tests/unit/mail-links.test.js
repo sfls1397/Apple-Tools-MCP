@@ -175,6 +175,10 @@ describe('mail_links tool', () => {
     expect(copy(mime('mixed', 'Content-Disposition: attachment; filename="notice.html"\r\n'))).toBeNull()
     expect(copy(mime('alternative', '', ''))).toBeNull()
     expect(copy(mime('alternative', ''))).toMatchObject({ text: 'Release details Notice code', last_line: 'Notice code' })
+    const mixed = 'Content-Type: multipart/mixed; boundary="notice"\r\n\r\n--notice\r\n' +
+      `Content-Type: text/html\r\n\r\n${rich}\r\n--notice\r\nContent-Type: text/html\r\n`
+    expect(copy(mixed + 'Content-Disposition: inline\r\n\r\n<p>Another body block.</p>\r\n--notice--\r\n')).toBeNull()
+    expect(copy(mixed + 'Content-Disposition: attachment\r\n\r\n<p>A file.</p>\r\n--notice--\r\n')).toMatchObject({ last_line: 'Notice code' })
   })
 
   it('distinguishes the last HTML line from inline or hidden footer text', () => {
@@ -189,6 +193,11 @@ describe('mail_links tool', () => {
     expect(read(`<p>Release details<br>${footer}</p>`)).toMatchObject({ last_line: 'Notice code' })
     expect(read(`<p>Release details</p><div hidden>${footer}</div>`)).toBeNull()
     expect(read(`<p>Release details</p><div style="display: none">${footer}</div>`)).toBeNull()
+    expect(read(`<p>Release details</p><div style="font-size:calc(0px)"><p>${footer}</p></div>`)).toBeNull()
+    expect(read(`<p>Release details</p><p style="-webkit-text-fill-color:transparent">${footer}</p>`)).toBeNull()
+    const tableStart = '<table><tr><td>Release details</td>'
+    expect(read(`${tableStart}<td><p>${footer}</p></td></tr></table>`)).toMatchObject({ last_line: '' })
+    expect(read(`${tableStart}</tr></table><p style="font-size:14px">${footer}</p>`)).toMatchObject({ last_line: 'Notice code' })
   })
 
   it('says whether the message is missing, not downloaded or in a folder it cannot find', () => {
