@@ -191,6 +191,8 @@ describe('mail_links tool', () => {
     const footer = '<a href="https://example.test/#notice">Notice code</a>'
     expect(read(`<p>Release details ${footer}</p>`)).toMatchObject({ last_line: 'Release details Notice code' })
     expect(read(`<p>Release details<br>${footer}</p>`)).toMatchObject({ last_line: 'Notice code' })
+    expect(read(`<p>Update <span>now</span><strong>here</strong>.</p><p>${footer}</p>`)).toMatchObject({ text: 'Update nowhere. Notice code' })
+    expect(read(`<p>Update <span>now</span>&nbsp;<strong>here</strong>.</p><p>${footer}</p>`)).toMatchObject({ text: 'Update now here. Notice code' })
     expect(read(`<p>Release details</p><div hidden>${footer}</div>`)).toBeNull()
     expect(read(`<p>Release details</p><div style="display: none">${footer}</div>`)).toBeNull()
     expect(read(`<p>Release details</p><div style="font-size:calc(0px)"><p>${footer}</p></div>`)).toBeNull()
