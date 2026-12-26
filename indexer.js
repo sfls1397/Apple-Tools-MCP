@@ -69,6 +69,7 @@ function saveIndexMeta(meta) {
     fs.mkdirSync(dir, { recursive: true });
   }
   fs.writeFileSync(META_FILE, JSON.stringify(meta, null, 2), { mode: 0o600 });
+  fs.chmodSync(META_FILE, 0o600);
 }
 const MESSAGES_DB = path.join(process.env.HOME, "Library", "Messages", "chat.db");
 const MESSAGE_IDS_PER_QUERY = 1000;
@@ -136,7 +137,7 @@ export async function embed(text) {
 
 const EMBEDDING_DIM = 384;
 const EMBEDDING_CALL_SIZE = 8;
-const EMBEDDING_LOAD_TIMEOUT_MS = 60000;
+const EMBEDDING_LOAD_TIMEOUT_MS = 10 * 60000;
 const EMBEDDING_LOAD_RETRY_MS = 60000;
 const EMBEDDING_BATCH_TIMEOUT_MS = 30000;
 

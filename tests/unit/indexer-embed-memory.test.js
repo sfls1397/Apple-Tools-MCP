@@ -1,11 +1,12 @@
 import { describe, it, expect, vi } from 'vitest'
 
-const model = vi.hoisted(() => ({ loads: [], calls: [], hang: null, onHang: null, failLoad: false }))
+const model = vi.hoisted(() => ({ loads: [], calls: [], hang: null, onHang: null, failLoad: false, loadDelayMs: 0 }))
 
 vi.mock('@huggingface/transformers', () => ({
   pipeline: async (task, name, options) => {
     model.loads.push(options)
     if (model.failLoad) throw new Error('fixture load failure')
+    if (model.loadDelayMs) await new Promise(resolve => setTimeout(resolve, model.loadDelayMs))
     return async (input) => {
       const texts = Array.isArray(input) ? input : [input]
       model.calls.push(texts.length)
@@ -47,6 +48,23 @@ describe('embedBatch memory limits', () => {
       vi.useRealTimers()
       model.onHang = null
       model.hang = null
+    }
+  })
+
+  it('waits for a slow first model load instead of failing the pass', async () => {
+    vi.resetModules()
+    const { embedBatch } = await import('../../indexer.js')
+    const startingLoads = model.loads.length
+    model.loadDelayMs = 120000
+    vi.useFakeTimers()
+    try {
+      const result = embedBatch(['1', '2'])
+      await vi.waitFor(() => expect(model.loads).toHaveLength(startingLoads + 1))
+      await vi.advanceTimersByTimeAsync(120000)
+      expect((await result).map(vector => vector?.[0] ?? null)).toEqual([1, 2])
+    } finally {
+      vi.useRealTimers()
+      model.loadDelayMs = 0
     }
   })
 
