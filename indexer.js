@@ -68,7 +68,8 @@ function saveIndexMeta(meta) {
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir, { recursive: true });
   }
-  fs.writeFileSync(META_FILE, JSON.stringify(meta, null, 2));
+  fs.writeFileSync(META_FILE, JSON.stringify(meta, null, 2), { mode: 0o600 });
+  fs.chmodSync(META_FILE, 0o600);
 }
 const MESSAGES_DB = path.join(process.env.HOME, "Library", "Messages", "chat.db");
 const MESSAGE_IDS_PER_QUERY = 1000;
@@ -80,6 +81,8 @@ const MAC_ABSOLUTE_EPOCH = 978307200;
 export const CALENDAR_TMP_PREFIX = "apple-tools-cal-";
 
 let embeddingPipeline = null;
+let embeddingLoad = null;
+let embeddingLoadRetryAt = 0;
 
 const lanceCache = createLanceTableCache({
   connect: (uri, options, session) => lancedb.connect(uri, options, session),
@@ -100,16 +103,30 @@ const indexedIdCache = createIndexedIdCache({
 });
 const duplicateEmailPaths = createDuplicatePathTracker();
 
+async function loadEmbedder() {
+  console.error("Loading embedding model (first time may take a minute)...");
+  const { pipeline } = await import("@huggingface/transformers");
+  const embedder = await pipeline("feature-extraction", "Xenova/all-MiniLM-L6-v2", {
+    session_options: { enableMemPattern: false }
+  });
+  console.error("Embedding model loaded.");
+  return embedder;
+}
+
 async function getEmbedder() {
-  if (!embeddingPipeline) {
-    console.error("Loading embedding model (first time may take a minute)...");
-    const { pipeline } = await import("@huggingface/transformers");
-    embeddingPipeline = await pipeline("feature-extraction", "Xenova/all-MiniLM-L6-v2", {
-      session_options: { enableMemPattern: false }
+  if (embeddingPipeline) return embeddingPipeline;
+  if (!embeddingLoad || (embeddingLoadRetryAt > 0 && Date.now() >= embeddingLoadRetryAt)) {
+    embeddingLoadRetryAt = 0;
+    const load = loadEmbedder().then(embedder => {
+      embeddingPipeline = embedder;
+      return embedder;
+    }, error => {
+      embeddingLoadRetryAt = Date.now() + EMBEDDING_LOAD_RETRY_MS;
+      throw error;
     });
-    console.error("Embedding model loaded.");
+    embeddingLoad = withTimeout(load, EMBEDDING_LOAD_TIMEOUT_MS, "Embedding model load");
   }
-  return embeddingPipeline;
+  return embeddingLoad;
 }
 
 export async function embed(text) {
@@ -120,6 +137,9 @@ export async function embed(text) {
 
 const EMBEDDING_DIM = 384;
 const EMBEDDING_CALL_SIZE = 8;
+const EMBEDDING_LOAD_TIMEOUT_MS = 10 * 60000;
+const EMBEDDING_LOAD_RETRY_MS = 60000;
+const EMBEDDING_BATCH_TIMEOUT_MS = 30000;
 
 function withTimeout(promise, timeoutMs, operation = "Operation") {
   let timer;
@@ -136,17 +156,21 @@ function withTimeout(promise, timeoutMs, operation = "Operation") {
 export async function embedBatch(texts) {
   if (texts.length === 0) return [];
 
-  const embedder = await getEmbedder();
-
-  const EMBEDDING_TIMEOUT_MS = 30000;
-
+  let embedder;
   try {
-    const embeddings = [];
-    for (let first = 0; first < texts.length; first += EMBEDDING_CALL_SIZE) {
-      const group = texts.slice(first, first + EMBEDDING_CALL_SIZE);
+    embedder = await getEmbedder();
+  } catch (error) {
+    console.error("Embedding model unavailable:", error.message);
+    return texts.map(() => null);
+  }
+
+  const embeddings = [];
+  for (let first = 0; first < texts.length; first += EMBEDDING_CALL_SIZE) {
+    const group = texts.slice(first, first + EMBEDDING_CALL_SIZE);
+    try {
       const result = await withTimeout(
         embedder(group, { pooling: "mean", normalize: true }),
-        EMBEDDING_TIMEOUT_MS,
+        EMBEDDING_BATCH_TIMEOUT_MS,
         "Batch embedding"
       );
       for (let i = 0; i < group.length; i++) {
@@ -154,25 +178,16 @@ export async function embedBatch(texts) {
         const end = start + EMBEDDING_DIM;
         embeddings.push(Array.from(result.data.slice(start, end)));
       }
-    }
-    return embeddings;
-  } catch (error) {
-    if (error.message.includes("timed out")) {
-      console.error(`⚠️  Embedding batch timed out (${texts.length} texts). Retrying with smaller batches...`);
-      const embeddings = [];
-      for (const text of texts) {
-        try {
-          const emb = await withTimeout(embed(text), 10000, "Single embedding");
-          embeddings.push(emb);
-        } catch (e) {
-          console.error(`Failed to embed text: ${e.message}`);
-          embeddings.push(new Array(EMBEDDING_DIM).fill(0));
-        }
+    } catch (error) {
+      console.error("Batch embedding error:", error.message);
+      if (!await embedOrNull("embedder check")) {
+        embeddings.push(...texts.slice(first).map(() => null));
+        break;
       }
-      return embeddings;
+      for (const text of group) embeddings.push(await embedOrNull(text));
     }
-    throw error;
   }
+  return embeddings;
 }
 
 
@@ -183,13 +198,6 @@ async function embedOrNull(text) {
     console.error(`Failed to embed text: ${e.message}`);
     return null;
   }
-}
-
-async function embedOneByOne(texts) {
-  if (!await embedOrNull("embedder check")) return texts.map(() => null);
-  const vectors = [];
-  for (const text of texts) vectors.push(await embedOrNull(text));
-  return vectors;
 }
 
 function extractEmail(str) {
@@ -906,18 +914,55 @@ function markEmailFullScanPending() {
 
 function takeFullEmailScanRequest() {
   const request = fullEmailScanRequestPath();
-  if (!fs.statSync(request, { throwIfNoEntry: false })?.isFile()) return;
+  if (!fs.statSync(request, { throwIfNoEntry: false })?.isFile()) return false;
   markEmailFullScanPending();
   fs.rmSync(request, { force: true });
+  return true;
 }
 
-function recordEmailPass(startedAt, { needsFullScan = false } = {}) {
-  const { emailFullScanPending, ...meta } = loadIndexMeta();
+const EMAIL_EMBEDDING_RETRY_MS = 60 * 60 * 1000;
+
+function recordEmailPass(startedAt, embeddingRetries, { needsFullScan = false } = {}) {
+  const { emailFullScanPending, emailEmbeddingRetries, ...meta } = loadIndexMeta();
   saveIndexMeta({
     ...meta,
     lastEmailIndexTime: startedAt,
+    ...(embeddingRetries.size > 0 ? { emailEmbeddingRetries: Object.fromEntries(embeddingRetries) } : {}),
     ...(needsFullScan ? { emailFullScanPending: true } : {})
   });
+}
+
+function addEmailRetryPaths(files, embeddingRetries, indexedPaths, retryNow, startedAt) {
+  let vanished = false;
+  for (const [filePath, retryAt] of embeddingRetries) {
+    if (!Number.isFinite(retryAt) || indexedPaths.has(filePath)) {
+      embeddingRetries.delete(filePath);
+      continue;
+    }
+    if (!retryNow && retryAt > startedAt) {
+      files.delete(filePath);
+      continue;
+    }
+    if (files.has(filePath)) continue;
+    if (DAYS_BACK) {
+      embeddingRetries.delete(filePath);
+      continue;
+    }
+    try {
+      validateEmailPath(filePath, MAIL_DIR);
+      validateEmailPath(fs.realpathSync(filePath), fs.realpathSync(MAIL_DIR));
+      if (!fs.lstatSync(filePath).isFile()) {
+        embeddingRetries.delete(filePath);
+        continue;
+      }
+      files.add(filePath);
+    } catch (error) {
+      if (error.code === "EACCES" || error.code === "EPERM") continue;
+      vanished ||= error.code === "ENOENT" || error.code === "ENOTDIR";
+      embeddingRetries.delete(filePath);
+    }
+  }
+  return vanished;
 }
 
 export async function clearEmailsTable() {
@@ -1087,7 +1132,7 @@ async function getCachedIdSetsWithRetry(tableName, fields, maxRetries = 3) {
 export async function indexEmails(progressCallback = null, forceFullScan = false, betweenBatches = null) {
   await initDB();
 
-  takeFullEmailScanRequest();
+  const scanRequested = takeFullEmailScanRequest();
   const meta = loadIndexMeta();
   const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -1150,10 +1195,14 @@ export async function indexEmails(progressCallback = null, forceFullScan = false
   console.error(`Already indexed: ${indexedPaths.size} emails`);
 
   duplicateEmailPaths.retainOnly(newFiles);
+  const embeddingRetries = new Map(Object.entries(meta.emailEmbeddingRetries ?? {}));
+  const candidateFiles = new Set(newFiles);
+  const retryPathVanished = addEmailRetryPaths(candidateFiles, embeddingRetries, indexedPaths, scanRequested || forceFullScan, indexStartTime);
   let knownDuplicates = 0;
-  let toIndex = newFiles.filter(f => {
+  const toIndex = [...candidateFiles].filter(f => {
     if (indexedPaths.has(f)) return false;
     if (duplicateEmailPaths.has(f)) {
+      embeddingRetries.delete(f);
       knownDuplicates++;
       return false;
     }
@@ -1167,7 +1216,7 @@ export async function indexEmails(progressCallback = null, forceFullScan = false
   toIndex.sort((a, b) => getMailboxPriority(a) - getMailboxPriority(b));
 
   if (toIndex.length === 0) {
-    recordEmailPass(indexStartTime);
+    recordEmailPass(indexStartTime, embeddingRetries, { needsFullScan: retryPathVanished });
     return { indexed: indexedPaths.size, added: 0, ...staleCounts };
   }
 
@@ -1193,18 +1242,23 @@ export async function indexEmails(progressCallback = null, forceFullScan = false
       const parsed = parseEmlx(filePath);
       if (!parsed) {
         skippedCount.parseNull++;
-        if (emailFileGone(filePath)) vanishedCount++;
+        if (emailFileGone(filePath)) {
+          embeddingRetries.delete(filePath);
+          vanishedCount++;
+        }
         const fileName = filePath.split("/").pop();
         console.error(`[SKIPPED] Parse failed: ${fileName}`);
         continue;
       }
       if (parsed.searchText.length <= 20) {
+        embeddingRetries.delete(filePath);
         skippedCount.shortSearchText++;
         const fileName = filePath.split("/").pop();
         console.error(`[SKIPPED] Short searchText (${parsed.searchText.length} chars): ${fileName} - Subject: "${parsed.subject}"`);
         continue;
       }
       if (parsed.messageId && (indexedMessageIds.has(parsed.messageId) || batchMessageIds.has(parsed.messageId))) {
+        if (indexedMessageIds.has(parsed.messageId)) embeddingRetries.delete(filePath);
         skippedCount.duplicateMessageId++;
         duplicateEmailPaths.add(filePath);
         continue;
@@ -1216,16 +1270,16 @@ export async function indexEmails(progressCallback = null, forceFullScan = false
       searchTexts.push(parsed.searchText);
     }
 
-    let vectors = [];
-    if (searchTexts.length > 0) {
-      try {
-        vectors = await embedBatch(searchTexts);
-      } catch (e) {
-        console.error("Batch embedding error:", e.message);
-        vectors = await embedOneByOne(searchTexts);
-        failedEmbeddings += vectors.filter(vector => !vector).length;
+    const vectors = await embedBatch(searchTexts);
+    parsedEmails.forEach(({ filePath }, idx) => {
+      if (vectors[idx]) {
+        embeddingRetries.delete(filePath);
+      } else {
+        const retryAt = embeddingRetries.has(filePath) ? Date.now() + EMAIL_EMBEDDING_RETRY_MS : 0;
+        embeddingRetries.set(filePath, retryAt);
+        failedEmbeddings++;
       }
-    }
+    });
 
     const records = parsedEmails.map((item, idx) => ({
       filePath: item.filePath,
@@ -1329,9 +1383,9 @@ export async function indexEmails(progressCallback = null, forceFullScan = false
   }
 
   if (failedEmbeddings > 0) {
-    console.error(`${failedEmbeddings} email(s) failed to embed; the next pass scans all mail again and retries them.`);
+    console.error(`${failedEmbeddings} email(s) failed to embed; queued for retry.`);
   }
-  recordEmailPass(indexStartTime, { needsFullScan: vanishedCount > 0 || failedEmbeddings > 0 });
+  recordEmailPass(indexStartTime, embeddingRetries, { needsFullScan: retryPathVanished || vanishedCount > 0 });
 
   const totalProcessingTime = Date.now() - startProcessTime;
   const totalSkipped = skippedCount.parseNull + skippedCount.shortSearchText +
@@ -1394,15 +1448,7 @@ export async function indexMessages() {
       }
     }
 
-    let vectors = [];
-    if (searchTexts.length > 0) {
-      try {
-        vectors = await embedBatch(searchTexts);
-      } catch (e) {
-        console.error("Batch embedding error:", e.message);
-        continue;
-      }
-    }
+    const vectors = await embedBatch(searchTexts);
 
     const records = preparedMsgs.map((msg, idx) => {
       const isGroupChat = Boolean((parseInt(msg.participantCount) || 0) > 2 || (msg.chatName && msg.chatName.length > 0));
@@ -1556,13 +1602,7 @@ export async function indexCalendar() {
   const allVectors = [];
   for (let i = 0; i < searchTexts.length; i += BATCH_SIZE) {
     const batchTexts = searchTexts.slice(i, i + BATCH_SIZE);
-    try {
-      const batchVectors = await embedBatch(batchTexts);
-      allVectors.push(...batchVectors);
-    } catch (e) {
-      console.error("Batch embedding error:", e.message);
-      allVectors.push(...await embedOneByOne(batchTexts));
-    }
+    allVectors.push(...await embedBatch(batchTexts));
     console.error(`Embedded ${Math.min(i + BATCH_SIZE, searchTexts.length)}/${validEvents.length} new calendar events...`);
   }
 
