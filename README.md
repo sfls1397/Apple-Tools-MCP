@@ -384,7 +384,7 @@ Pass the RFC822 Message-ID, or the `file_path` from `mail_search` or `mail_recen
 
 `body_format: "rich"` keeps the formatting of an HTML body (headings, tables, colors, lists, links); use inline styles; up to 100,000 characters, where every other body stops at 20,000. `body_format: "html"` pastes the text into Mail's compose window. Mail may still create its own HTML version. New mail is a new message, not a quoted reply. Reply and forward still include the original.
 
-A send is successful only after the message is in **Sent** or still in **Outbox**. If the call times out, check Sent before you try again. Retrying a message that already went out sends a second copy. A timeout is not the same thing as a denied Automation prompt.
+A send is successful only after the message is in **Sent** or still in **Outbox**. The Sent copy is then read: if a `mail_send` copy has no text, or a `mail_reply` or `mail_forward` copy lacks your note, the call fails and says Mail did send it, so you do not report it delivered or blindly send it again. A copy Mail has not saved yet, or cannot be read, is not treated as empty. If the call times out, check Sent before you try again. Retrying a message that already went out sends a second copy. A timeout is not the same thing as a denied Automation prompt.
 
 Compose needs the Accessibility and System Events grants from the permissions section.
 
