@@ -154,10 +154,41 @@ describe('mail_links tool', () => {
       readFile: () => bytes
     })).complete_html
     expect(read('/x/42.emlx', message)).toEqual({
-      text: 'Release details Notice code', links: [{ text: 'Notice code', url: 'https://example.test/#notice' }]
+      text: 'Release details Notice code', last_line: 'Notice code', links: [{ text: 'Notice code', url: 'https://example.test/#notice' }]
     })
     expect(read('/x/42.partial.emlx', message)).toBeNull()
     expect(read('/x/42.emlx', message.subarray(0, 20))).toBeNull()
+  })
+
+  it('never uses an attachment or an unclosed multipart body as complete HTML', () => {
+    const copy = (mime) => JSON.parse(mailLinks({ id: 42, include_html_content: true }, {
+      indexPath: '/x/V10/MailData/Envelope Index',
+      query: query([{ id: 42, mailbox_url: `imap://${ACCT}/INBOX` }]),
+      locate: () => ({ file: '/x/42.emlx', mailboxFound: true }),
+      readFile: () => emlx(mime)
+    })).complete_html
+    const plain = 'Content-Type: text/plain\r\n\r\nDifferent notice.'
+    const rich = '<p>Release details</p><p>Notice code</p>'
+    const mime = (kind, headers, end = '\r\n--notice--\r\n') =>
+      `Content-Type: multipart/${kind}; boundary="notice"\r\n\r\n--notice\r\n${plain}\r\n--notice\r\n` +
+      `Content-Type: text/html\r\n${headers}\r\n${rich}${end}`
+    expect(copy(mime('mixed', 'Content-Disposition: attachment; filename="notice.html"\r\n'))).toBeNull()
+    expect(copy(mime('alternative', '', ''))).toBeNull()
+    expect(copy(mime('alternative', ''))).toMatchObject({ text: 'Release details Notice code', last_line: 'Notice code' })
+  })
+
+  it('distinguishes the last HTML line from inline or hidden footer text', () => {
+    const read = (markup) => JSON.parse(mailLinks({ id: 42, include_html_content: true }, {
+      indexPath: '/x/V10/MailData/Envelope Index',
+      query: query([{ id: 42, mailbox_url: `imap://${ACCT}/INBOX` }]),
+      locate: () => ({ file: '/x/42.emlx', mailboxFound: true }),
+      readFile: () => emlx(`Content-Type: text/html\r\n\r\n${markup}`)
+    })).complete_html
+    const footer = '<a href="https://example.test/#notice">Notice code</a>'
+    expect(read(`<p>Release details ${footer}</p>`)).toMatchObject({ last_line: 'Release details Notice code' })
+    expect(read(`<p>Release details<br>${footer}</p>`)).toMatchObject({ last_line: 'Notice code' })
+    expect(read(`<p>Release details</p><div hidden>${footer}</div>`)).toBeNull()
+    expect(read(`<p>Release details</p><div style="display: none">${footer}</div>`)).toBeNull()
   })
 
   it('says whether the message is missing, not downloaded or in a folder it cannot find', () => {
