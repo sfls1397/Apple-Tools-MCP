@@ -1104,7 +1104,8 @@ function createServer() {
         inputSchema: {
           type: "object",
           properties: {
-            id: { type: "number", description: "Message id from mail_find (Mail's Envelope Index id)" }
+            id: { type: "number", description: "Message id from mail_find (Mail's Envelope Index id)" },
+            include_html_content: { type: "boolean", description: "Also return complete_html with the visible text and decoded links from the same HTML body, or null when unavailable" }
           },
           required: ["id"],
         },

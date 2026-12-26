@@ -140,6 +140,24 @@ describe('mail_links tool', () => {
     )
     expect(out).toMatchObject({ id: 73691, found: true, downloaded: true, count: 2 })
     expect(out.links[0]).toEqual({ text: 'Sign In to Example', url: SIGN_IN })
+    expect(out.complete_html).toBeUndefined()
+  })
+
+  it('returns text and links from the same complete HTML body only when requested', () => {
+    const message = emlx('Content-Type: text/html; charset=UTF-8\r\n\r\n' +
+      '<html><head><title>Ignore this title</title></head><body><p>Release details</p>' +
+      '<p><a href="https://example.test/#notice">Notice code</a></p></body></html>')
+    const read = (file, bytes) => JSON.parse(mailLinks({ id: 42, include_html_content: true }, {
+      indexPath: '/x/V10/MailData/Envelope Index',
+      query: query([{ id: 42, mailbox_url: `imap://${ACCT}/INBOX` }]),
+      locate: () => ({ file, mailboxFound: true }),
+      readFile: () => bytes
+    })).complete_html
+    expect(read('/x/42.emlx', message)).toEqual({
+      text: 'Release details Notice code', links: [{ text: 'Notice code', url: 'https://example.test/#notice' }]
+    })
+    expect(read('/x/42.partial.emlx', message)).toBeNull()
+    expect(read('/x/42.emlx', message.subarray(0, 20))).toBeNull()
   })
 
   it('says whether the message is missing, not downloaded or in a folder it cannot find', () => {
