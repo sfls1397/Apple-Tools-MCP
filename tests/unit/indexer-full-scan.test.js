@@ -128,4 +128,36 @@ describe('email scans and batches that did not finish', () => {
     expect(events).toHaveLength(100)
     expect(wrongVectors(events)).toHaveLength(0)
   })
+
+  it('backs off repeated failures without scanning old mail or forgetting the failed path', async () => {
+    writeEmlx(4, 30)
+    writeEmlx(5, 30)
+    embedder.poison = /number-4\b/
+    const request = path.join(tmp, 'full-email-scan')
+    fs.writeFileSync(request, '')
+    try {
+      expect((await indexer.indexEmails()).added).toBe(1)
+      expect((await indexer.indexEmails()).added).toBe(0)
+      const meta = JSON.parse(fs.readFileSync(process.env.APPLE_TOOLS_META_FILE, 'utf8'))
+      expect(meta.emailFullScanPending).toBeUndefined()
+      expect(meta.emailEmbeddingRetries[path.join(box, '4.emlx')]).toBeGreaterThan(Date.now())
+
+      writeEmlx(6, 0)
+      writeEmlx(7, 30)
+      embedder.poison = null
+      expect((await indexer.indexEmails()).added).toBe(1)
+
+      const now = vi.spyOn(Date, 'now').mockReturnValue(meta.emailEmbeddingRetries[path.join(box, '4.emlx')])
+      try {
+        expect((await indexer.indexEmails()).added).toBe(1)
+        const subjects = (await rows('emails')).map(row => row.subject)
+        expect(subjects).toContain('number-4')
+        expect(subjects).not.toContain('number-7')
+      } finally {
+        now.mockRestore()
+      }
+    } finally {
+      embedder.poison = null
+    }
+  })
 })

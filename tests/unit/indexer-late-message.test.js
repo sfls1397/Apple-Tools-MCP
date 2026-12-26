@@ -4,9 +4,14 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
+const model = vi.hoisted(() => ({ poison: false }))
+
 vi.mock('@huggingface/transformers', () => ({
   pipeline: async () => async (texts) => {
     const list = Array.isArray(texts) ? texts : [texts]
+    if (model.poison && list.some(text => text.includes('Unembeddable fixture'))) {
+      throw new Error('fixture embedding failure')
+    }
     const data = new Float32Array(list.length * 384)
     list.forEach((t, i) => { data[i * 384] = (t.length % 97) / 97 })
     return { data }
@@ -83,6 +88,22 @@ describe('indexMessages and a text that syncs late with an older date', () => {
   })
 
   it('adds nothing when the index already holds every row', async () => {
+    expect((await indexer.indexMessages()).added).toBe(0)
+  })
+
+  it('indexes the healthy neighbours of an unreadable embedding and retries the missing row', async () => {
+    addMessage(3, Date.now() - HOUR_MS, 'Good fixture')
+    addMessage(4, Date.now() - HOUR_MS, 'Unembeddable fixture')
+    addMessage(5, Date.now() - HOUR_MS, 'Another good fixture')
+    model.poison = true
+    try {
+      expect((await indexer.indexMessages()).added).toBe(2)
+      expect(await indexedIds()).toEqual(['1', '2', '3', '5'])
+    } finally {
+      model.poison = false
+    }
+    expect((await indexer.indexMessages()).added).toBe(1)
+    expect(await indexedIds()).toEqual(['1', '2', '3', '4', '5'])
     expect((await indexer.indexMessages()).added).toBe(0)
   })
 })

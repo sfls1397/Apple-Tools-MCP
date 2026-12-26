@@ -236,6 +236,8 @@ A rebuild drops the existing rows first, and a large mailbox takes several hours
 touch ~/.apple-tools-mcp/full-email-scan
 ```
 
+If an email fails to embed, the indexer retries that file on the next pass. A second failure delays further tries for an hour. You can request a full scan to retry sooner.
+
 Force a clean rebuild when the index is corrupt:
 
 ```bash
