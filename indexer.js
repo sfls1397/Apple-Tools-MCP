@@ -83,6 +83,8 @@ export const CALENDAR_TMP_PREFIX = "apple-tools-cal-";
 let embeddingPipeline = null;
 let embeddingLoad = null;
 let embeddingLoadRetryAt = 0;
+let announceModel;
+const anyModelLoaded = new Promise(resolve => { announceModel = resolve; });
 
 const lanceCache = createLanceTableCache({
   connect: (uri, options, session) => lancedb.connect(uri, options, session),
@@ -119,9 +121,10 @@ async function getEmbedder() {
     embeddingLoadRetryAt = 0;
     const load = loadEmbedder().then(embedder => {
       embeddingPipeline = embedder;
+      announceModel(embedder);
       return embedder;
     });
-    embeddingLoad = withTimeout(load, EMBEDDING_LOAD_TIMEOUT_MS, "Embedding model load").catch(error => {
+    embeddingLoad = withTimeout(Promise.race([load, anyModelLoaded]), EMBEDDING_LOAD_TIMEOUT_MS, "Embedding model load").catch(error => {
       embeddingLoadRetryAt = Date.now() + EMBEDDING_LOAD_RETRY_MS;
       throw error;
     });
