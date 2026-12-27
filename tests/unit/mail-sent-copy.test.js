@@ -76,6 +76,21 @@ describe('the Sent copy of a mail that was sent', () => {
     expect(send('mail_send', args).mail_send.code).toBe('pending_suppressed')
   })
 
+  it('is waited for when it is slow to appear, and is still not a success when blank', () => {
+    sentCopy('Late', '', { file: null })
+    const late = path.join(messages, `${lastId}.emlx`)
+    const message = Buffer.from('Content-Type: text/plain\nContent-Transfer-Encoding: 7bit\n\n\n')
+    let waits = 0
+    sentVerifyClock.sleep = () => {
+      if (++waits === 4) fs.writeFileSync(late, Buffer.concat([Buffer.from(`${message.length}\n`), message]))
+    }
+    try {
+      expect(send('mail_send', { to, subject: 'Late', body: 'Hello there' })).toMatchObject({ ok: false, delivered: false, sentCopyLost: true })
+    } finally {
+      sentVerifyClock.sleep = () => {}
+    }
+  })
+
   it('stays a success when it holds the text or cannot be read', () => {
     sentCopy('Good', 'Hello there')
     sentCopy('Not downloaded', '', { file: null })

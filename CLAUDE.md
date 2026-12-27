@@ -68,7 +68,7 @@ Pure helpers (lookups injected) used by `messages_search`, `messages_recent`, an
 
 ### lib/mailLinks.js -- Links in one message (mail_links)
 
-`mail_links` takes the Envelope Index id from `mail_find`, finds that message's `.emlx` or `.partial.emlx` under its mailbox (`<account>/<mailbox>.mbox/<store>/Data/<digits of id/1000, reversed>/Messages/`), and returns each http(s) link with its visible text. It decodes MIME itself (multipart, quoted-printable, base64, charset) because `mail_read` strips HTML and reads the raw file, which loses link targets and breaks quoted-printable URLs. Anchors are scanned with indexOf, not regex, and output is capped at `MAIL_LINKS_MAX`. Read-only; same Full Disk Access as `mail_find`. EdgeCore Meetings to Notion uses it to read EdgeBase magic-link emails.
+`mail_links` takes the Envelope Index id from `mail_find`, finds that message's `.emlx` or `.partial.emlx` under its mailbox (`<account>/<mailbox>.mbox/<store>/Data/<digits of id/1000, reversed>/Messages/`), and returns each http(s) link with its visible text. It decodes MIME itself (multipart, quoted-printable, base64, charset) because `mail_read` strips HTML and reads the raw file, which loses link targets and breaks quoted-printable URLs. Anchors are scanned with indexOf, not regex, and output is capped at `MAIL_LINKS_MAX`. Read-only; same Full Disk Access as `mail_find`. Inside Edge Meetings to Notion uses it to read EdgeBase magic-link emails.
 
 ### lib/writeTools.js -- Write tool surface (2.0.0)
 
