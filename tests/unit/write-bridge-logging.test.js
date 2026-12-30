@@ -38,6 +38,11 @@ describe('loggedBridgeHandler', () => {
     await unconfirmed('mail_send', {})
     expect(lines[3]).toMatch(/write bridge: mail_send unconfirmed \(transport status unknown\) in \d+ms$/)
     expect(lines[3]).not.toContain(ADDR)
+
+    const blank = loggedBridgeHandler(async () => ({ ok: false, unconfirmed: true, sentCopyLost: true, mail_send: { code: 'transport_unresolved' }, message: `mail_send failed for ${ADDR}` }), (m) => lines.push(m))
+    await blank('mail_send', {})
+    expect(lines[4]).toMatch(/write bridge: mail_send transport_unresolved in \d+ms \(sent_copy_lost_text\)$/)
+    expect(lines[4]).not.toContain(ADDR)
   })
 })
 

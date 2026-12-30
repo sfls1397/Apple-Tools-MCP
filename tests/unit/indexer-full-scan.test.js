@@ -4,9 +4,9 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 
-const embedder = { poison: null }
+const embedder = { poison: null, down: false }
 vi.mock('@huggingface/transformers', () => ({
-  pipeline: async () => async (texts) => {
+  pipeline: async () => embedder.down ? Promise.reject(new Error('fixture load failure')) : async (texts) => {
     const list = Array.isArray(texts) ? texts : [texts]
     if (embedder.poison && list.some(t => embedder.poison.test(t))) {
       throw new Error('fixture embedding failure')
@@ -159,5 +159,36 @@ describe('email scans and batches that did not finish', () => {
     } finally {
       embedder.poison = null
     }
+  })
+
+  it('queues no paths and keeps its place while the model cannot load, and a requested scan that cannot read mail still retries at once', async () => {
+    const readMeta = () => JSON.parse(fs.readFileSync(process.env.APPLE_TOOLS_META_FILE, 'utf8'))
+    const subjects = async () => (await rows('emails')).map(row => row.subject)
+    vi.resetModules()
+    const fresh = await import('../../indexer.js')
+    writeEmlx(8, 0)
+    const before = readMeta()
+    embedder.down = true
+    try {
+      expect((await fresh.indexEmails()).error).toBeTruthy()
+      expect(readMeta().lastEmailIndexTime).toBe(before.lastEmailIndexTime)
+      expect(readMeta().emailEmbeddingRetries).toEqual(before.emailEmbeddingRetries)
+    } finally {
+      embedder.down = false
+    }
+
+    writeEmlx(9, 30)
+    const waiting = { [path.join(box, '9.emlx')]: Date.now() + 60 * 60 * 1000 }
+    fs.writeFileSync(process.env.APPLE_TOOLS_META_FILE, JSON.stringify({ ...readMeta(), emailEmbeddingRetries: waiting }))
+    fs.writeFileSync(path.join(tmp, 'full-email-scan'), '')
+    const mail = path.join(tmp, 'Library', 'Mail')
+    fs.chmodSync(mail, 0)
+    try {
+      expect((await indexer.indexEmails()).error).toBeTruthy()
+    } finally {
+      fs.chmodSync(mail, 0o755)
+    }
+    await indexer.indexEmails()
+    expect(await subjects()).toContain('number-9')
   })
 })

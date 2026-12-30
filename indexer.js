@@ -83,6 +83,8 @@ export const CALENDAR_TMP_PREFIX = "apple-tools-cal-";
 let embeddingPipeline = null;
 let embeddingLoad = null;
 let embeddingLoadRetryAt = 0;
+let announceModel;
+const anyModelLoaded = new Promise(resolve => { announceModel = resolve; });
 
 const lanceCache = createLanceTableCache({
   connect: (uri, options, session) => lancedb.connect(uri, options, session),
@@ -119,12 +121,13 @@ async function getEmbedder() {
     embeddingLoadRetryAt = 0;
     const load = loadEmbedder().then(embedder => {
       embeddingPipeline = embedder;
+      announceModel(embedder);
       return embedder;
-    }, error => {
+    });
+    embeddingLoad = withTimeout(Promise.race([load, anyModelLoaded]), EMBEDDING_LOAD_TIMEOUT_MS, "Embedding model load").catch(error => {
       embeddingLoadRetryAt = Date.now() + EMBEDDING_LOAD_RETRY_MS;
       throw error;
     });
-    embeddingLoad = withTimeout(load, EMBEDDING_LOAD_TIMEOUT_MS, "Embedding model load");
   }
   return embeddingLoad;
 }
@@ -915,7 +918,13 @@ function markEmailFullScanPending() {
 function takeFullEmailScanRequest() {
   const request = fullEmailScanRequestPath();
   if (!fs.statSync(request, { throwIfNoEntry: false })?.isFile()) return false;
-  markEmailFullScanPending();
+  const meta = loadIndexMeta();
+  const retries = Object.keys(meta.emailEmbeddingRetries ?? {});
+  saveIndexMeta({
+    ...meta,
+    emailFullScanPending: true,
+    ...(retries.length ? { emailEmbeddingRetries: Object.fromEntries(retries.map((filePath) => [filePath, 0])) } : {})
+  });
   fs.rmSync(request, { force: true });
   return true;
 }
@@ -1132,7 +1141,7 @@ async function getCachedIdSetsWithRetry(tableName, fields, maxRetries = 3) {
 export async function indexEmails(progressCallback = null, forceFullScan = false, betweenBatches = null) {
   await initDB();
 
-  const scanRequested = takeFullEmailScanRequest();
+  takeFullEmailScanRequest();
   const meta = loadIndexMeta();
   const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -1197,7 +1206,7 @@ export async function indexEmails(progressCallback = null, forceFullScan = false
   duplicateEmailPaths.retainOnly(newFiles);
   const embeddingRetries = new Map(Object.entries(meta.emailEmbeddingRetries ?? {}));
   const candidateFiles = new Set(newFiles);
-  const retryPathVanished = addEmailRetryPaths(candidateFiles, embeddingRetries, indexedPaths, scanRequested || forceFullScan, indexStartTime);
+  const retryPathVanished = addEmailRetryPaths(candidateFiles, embeddingRetries, indexedPaths, forceFullScan, indexStartTime);
   let knownDuplicates = 0;
   const toIndex = [...candidateFiles].filter(f => {
     if (indexedPaths.has(f)) return false;
@@ -1218,6 +1227,13 @@ export async function indexEmails(progressCallback = null, forceFullScan = false
   if (toIndex.length === 0) {
     recordEmailPass(indexStartTime, embeddingRetries, { needsFullScan: retryPathVanished });
     return { indexed: indexedPaths.size, added: 0, ...staleCounts };
+  }
+
+  try {
+    await getEmbedder();
+  } catch (e) {
+    console.error(`Embedding model unavailable; skipping this email pass so nothing is queued or passed over: ${e.message}`);
+    return { indexed: indexedPaths.size, added: 0, ...staleCounts, error: e.message };
   }
 
   let processed = 0;
