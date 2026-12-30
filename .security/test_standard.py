@@ -159,6 +159,17 @@ class Standard(unittest.TestCase):
         self.assertFalse(merge.gate_passed([status('success'), status('failure', ident=2)], 'owner'))
         self.assertTrue(merge.gate_passed([status('failure'), status('success', ident=2)], 'owner'))
 
+    def test_merge_omits_hosted_suites_only_during_deferral(self):
+        with mock.patch.object(merge.runpy, 'run_path', return_value={'suites_deferred': lambda: None}):
+            normal = merge.merge_args('11', 'approved-head')
+        with mock.patch.object(merge.runpy, 'run_path', return_value={'suites_deferred': lambda: {'time': 'example'}}):
+            deferred = merge.merge_args('11', 'approved-head')
+        self.assertEqual(normal[-2:], ['--match-head-commit', 'approved-head'])
+        self.assertNotIn('--body', normal)
+        self.assertEqual(deferred[:-2], normal)
+        self.assertIn('<!-- deferred-test-suites -->', deferred[-1])
+        self.assertNotIn('[skip ci]', deferred[-1])
+
     def test_local_gate_steps_fail_closed(self):
         runner = module('local_gate', 'local-gate.py')
         with tempfile.TemporaryDirectory() as temp:
