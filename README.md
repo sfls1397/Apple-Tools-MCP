@@ -533,6 +533,17 @@ Before a pull request is merged, `python3 .security/local-gate.py <PR number>` r
 Gitleaks, the production `npm audit`, offline Semgrep, and the unit and security
 tests on the exact PR head and records the result as the `local-gate` status.
 
+While Peter's suite deferral is active, the merge helper marks the merge commit.
+Merge `main` into the pull request branch and gate that head before merging: the
+push workflow fails a marked merge whose tree differs from the gated head, and
+omits only the deferred suites when it matches. Before creating a release during
+the deferral, run `gate-run deploy` on the exact merged commit and verify that
+its owner `local-gate` PASS records the suites as deferred. Point the release tag
+at that commit and put the HTML comment `<!-- deferred-test-suites -->` alone on
+the last line of the release notes. The workflow checks that exact commit's
+status before omitting the suites. It still scans the package before Trusted
+Publishing. Ordinary releases continue to run the suites.
+
 The hook scans staged changes and fails closed if Gitleaks is unavailable. CI scans
 all fetched Git history and the exact `npm pack --dry-run` file list. Release CI
 repeats the package scan before npm Trusted Publishing. Credential rules are
