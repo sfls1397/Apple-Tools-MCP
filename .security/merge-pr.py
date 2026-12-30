@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 import json
+from pathlib import Path
 import re
+import runpy
 import subprocess
 import sys
 
@@ -19,6 +21,14 @@ def gate_passed(statuses, login):
     if not trusted:
         return False
     return max(trusted, key=lambda s: s['id']).get('state') == 'success'
+
+
+def merge_args(number, sha):
+    args = ['gh', 'pr', 'merge', number, '--merge', '--delete-branch', '--match-head-commit', sha]
+    gate = runpy.run_path(str(Path(__file__).with_name('local-gate.py')))
+    if gate['suites_deferred']():
+        args.extend(['--body', 'Test suite NOT RUN, deferred by Peter.\n\n<!-- deferred-test-suites -->'])
+    return args
 
 
 def main():
@@ -42,7 +52,7 @@ def main():
         result = subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         if result.returncode:
             raise RuntimeError('Local full gates block merge')
-    result = subprocess.run(['gh', 'pr', 'merge', number, '--merge', '--delete-branch', '--match-head-commit', sha], capture_output=True)
+    result = subprocess.run(merge_args(number, sha), capture_output=True)
     if result.returncode:
         raise RuntimeError('Merge failed or PR changed; re-review')
     print('Merged verified PR head after recorded local-gate PASS and local full gates')
