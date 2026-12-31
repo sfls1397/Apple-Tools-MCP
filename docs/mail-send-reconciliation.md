@@ -25,7 +25,10 @@ the package.
 `attempt`, `revision`, `fingerprint_algorithm: sha256-mail-content-v1` and
 `fingerprint`. The fingerprint preserves the existing algorithm: SHA-256 of
 the JSON array containing sorted/lowercased/trimmed To, Cc, Bcc, exact subject,
-exact body and body format (default plain). It does not equate different HTML
+exact body and body format (default plain). For an attachment send this array
+has one additional element: an ordered array of JSON-encoded `[name, sha256]`
+pairs from the approved manifest. File paths are excluded. The array for a
+send without attachments is unchanged. It does not equate different HTML
 or body strings. A supplied idempotency key must hash to that same directory;
 it is never stored. Missing or conflicting identities do not create a claim.
 The public `mail_send` structured result supplies modern claim bindings.
