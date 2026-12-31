@@ -197,6 +197,10 @@ describe('mail_links tool', () => {
     expect(read(`<p>Release details</p><div style="display: none">${footer}</div>`)).toBeNull()
     expect(read(`<p>Release details</p><div style="font-size:calc(0px)"><p>${footer}</p></div>`)).toBeNull()
     expect(read(`<p>Release details</p><p style="-webkit-text-fill-color:transparent">${footer}</p>`)).toBeNull()
+    expect(read(`<p style="color: rgb(74, 74, 70); font-size: 14px">${footer}</p>`)).toMatchObject({ last_line: 'Notice code' })
+    for (const unseen of ['rgba(0, 0, 0, 0)', 'rgb(0 0 0 / 0)', 'rgb(0, 0, 0, 0)', 'hsla(0, 0%, 0%, 0)']) {
+      expect(read(`<p style="color: ${unseen}">${footer}</p>`)).toBeNull()
+    }
     const tableStart = '<table><tr><td>Release details</td>'
     expect(read(`${tableStart}<td><p>${footer}</p></td></tr></table>`)).toMatchObject({ last_line: '' })
     expect(read(`${tableStart}</tr></table><p style="font-size:14px">${footer}</p>`)).toMatchObject({ last_line: 'Notice code' })
